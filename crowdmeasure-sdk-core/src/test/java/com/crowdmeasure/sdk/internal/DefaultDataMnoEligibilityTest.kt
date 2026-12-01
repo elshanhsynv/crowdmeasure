@@ -36,6 +36,45 @@ class DefaultDataMnoEligibilityTest {
     }
 
     @Test
+    fun skipsTargetMnoWhenNotOnMobileData() {
+        val onWifi = classifyDefaultDataMnoEligibility(
+            requiredMnoId = "40001",
+            defaultDataMnoId = "40002",
+            activeNetworkIsCellular = false,
+        )
+        val onCellular = classifyDefaultDataMnoEligibility(
+            requiredMnoId = "40001",
+            defaultDataMnoId = "40002",
+            activeNetworkIsCellular = true,
+        )
+        val unknownNetwork = classifyDefaultDataMnoEligibility(
+            requiredMnoId = "40001",
+            defaultDataMnoId = "40002",
+            activeNetworkIsCellular = null,
+        )
+
+        assertEquals(DefaultDataMnoEligibilityState.NOT_ON_MOBILE_DATA, onWifi.state)
+        assertTrue(onWifi.allowsCollection)
+        assertEquals(DefaultDataMnoEligibilityState.MISMATCHED, onCellular.state)
+        assertFalse(onCellular.allowsCollection)
+        assertEquals(DefaultDataMnoEligibilityState.MISMATCHED, unknownNetwork.state)
+    }
+
+    @Test
+    fun roamingStillBlocksWhenNotOnMobileData() {
+        val result = classifyDefaultDataMnoEligibility(
+            requiredMnoId = "40001",
+            defaultDataMnoId = null,
+            requireNotRoaming = true,
+            defaultDataRoaming = true,
+            activeNetworkIsCellular = false,
+        )
+
+        assertEquals(DefaultDataMnoEligibilityState.ROAMING, result.state)
+        assertFalse(result.allowsCollection)
+    }
+
+    @Test
     fun blocksRoamingWhenRequired() {
         val roaming = classifyDefaultDataMnoEligibility(
             requiredMnoId = "40001",

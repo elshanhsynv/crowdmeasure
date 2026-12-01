@@ -2,6 +2,8 @@ package com.crowdmeasure.sdk.internal
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
@@ -18,26 +20,40 @@ internal class DefaultDataMnoEligibilityEvaluator(
     fun isRestricted(): Boolean = requiredMnoId != null || requireNotRoaming
 
     fun evaluate(): DefaultDataMnoEligibility {
-        val required = requiredMnoId
+        val configuredMnoId = requiredMnoId
         if (!isRestricted()) return DefaultDataMnoEligibility()
-        if (!hasPhoneStatePermission()) return unavailable(required)
+
+        // The target MNO is only enforced while traffic goes over mobile data.
+        val activeNetworkIsCellular = activeNetworkIsCellular()
+        val skipMnoCheck = configuredMnoId != null && activeNetworkIsCellular == false
+        if (skipMnoCheck && !requireNotRoaming) {
+            return classifyDefaultDataMnoEligibility(
+                requiredMnoId = configuredMnoId,
+                defaultDataMnoId = null,
+                activeNetworkIsCellular = false,
+            )
+        }
+        val required = configuredMnoId.takeUnless { skipMnoCheck }
+        val unavailable = { unavailable(configuredMnoId) }
+
+        if (!hasPhoneStatePermission()) return unavailable()
 
         val subscriptions = context.getSystemService(SubscriptionManager::class.java)
-            ?: return unavailable(required)
+            ?: return unavailable()
         val defaultSubscriptionId = runCatching {
             SubscriptionManager.getDefaultDataSubscriptionId()
         }.getOrNull()?.takeIf(SubscriptionManager::isValidSubscriptionId)
-            ?: return unavailable(required)
+            ?: return unavailable()
         val subscription = runCatching {
             subscriptions.activeSubscriptionInfoList.orEmpty()
                 .firstOrNull { it.subscriptionId == defaultSubscriptionId }
-        }.getOrNull() ?: return unavailable(required)
+        }.getOrNull() ?: return unavailable()
 
         val telephony = context.getSystemService(TelephonyManager::class.java)
-            ?: return unavailable(required)
+            ?: return unavailable()
         val defaultDataTelephony = runCatching {
             telephony.createForSubscriptionId(defaultSubscriptionId)
-        }.getOrElse { return unavailable(required) }
+        }.getOrElse { return unavailable() }
         val homeMnoId = if (required == null) {
             null
         } else {
@@ -47,23 +63,33 @@ internal class DefaultDataMnoEligibilityEvaluator(
                 ?: runCatching { defaultDataTelephony.simOperator }.getOrNull()
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
-                ?: return unavailable(required)
+                ?: return unavailable()
         }
         val roaming = if (requireNotRoaming) {
             runCatching { defaultDataTelephony.isNetworkRoaming }.getOrElse {
-                return unavailable(required)
+                return unavailable()
             }
         } else {
             null
         }
 
         return classifyDefaultDataMnoEligibility(
-            requiredMnoId = required,
+            requiredMnoId = configuredMnoId,
             defaultDataMnoId = homeMnoId,
             requireNotRoaming = requireNotRoaming,
             defaultDataRoaming = roaming,
+            activeNetworkIsCellular = activeNetworkIsCellular,
         )
     }
+
+    /** true = cellular, false = another transport (Wi-Fi, Ethernet…), null = unknown/no network. */
+    private fun activeNetworkIsCellular(): Boolean? = runCatching {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            ?: return@runCatching null
+        val network = connectivity.activeNetwork ?: return@runCatching null
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return@runCatching null
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+    }.getOrNull()
 
     private fun hasPhoneStatePermission() =
         ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_PHONE_STATE) ==
@@ -76,11 +102,17 @@ internal class DefaultDataMnoEligibilityEvaluator(
     )
 }
 
+/**
+ * [activeNetworkIsCellular]: when `false` the target MNO is not enforced (the device is on
+ * Wi-Fi or another non-cellular network). `null` (unknown) keeps the check, to fail closed.
+ * The roaming requirement is enforced regardless of the active network.
+ */
 internal fun classifyDefaultDataMnoEligibility(
     requiredMnoId: String?,
     defaultDataMnoId: String?,
     requireNotRoaming: Boolean = false,
     defaultDataRoaming: Boolean? = null,
+    activeNetworkIsCellular: Boolean? = null,
 ): DefaultDataMnoEligibility {
     val required = requiredMnoId?.trim()?.takeIf { it.isNotEmpty() }
     if (required == null && !requireNotRoaming) return DefaultDataMnoEligibility()
@@ -97,6 +129,14 @@ internal fun classifyDefaultDataMnoEligibility(
             requiredMnoId = required,
             requireNotRoaming = true,
             defaultDataRoaming = true,
+        )
+    }
+    if (required != null && activeNetworkIsCellular == false) {
+        return DefaultDataMnoEligibility(
+            state = DefaultDataMnoEligibilityState.NOT_ON_MOBILE_DATA,
+            requiredMnoId = required,
+            requireNotRoaming = requireNotRoaming,
+            defaultDataRoaming = defaultDataRoaming,
         )
     }
     val resolved = if (required == null) null else defaultDataMnoId?.trim()?.takeIf { it.isNotEmpty() }
