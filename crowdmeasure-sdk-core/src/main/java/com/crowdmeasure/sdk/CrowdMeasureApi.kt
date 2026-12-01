@@ -89,6 +89,8 @@ enum class DefaultDataMnoEligibilityState {
     UNRESTRICTED,
     MATCHED,
     NOT_ROAMING,
+    /** A target MNO is configured, but the active network is not mobile data, so it is not enforced. */
+    NOT_ON_MOBILE_DATA,
     MISMATCHED,
     ROAMING,
     UNAVAILABLE,
@@ -105,7 +107,8 @@ data class DefaultDataMnoEligibility(
     val allowsCollection: Boolean
         get() = state == DefaultDataMnoEligibilityState.UNRESTRICTED ||
                 state == DefaultDataMnoEligibilityState.MATCHED ||
-                state == DefaultDataMnoEligibilityState.NOT_ROAMING
+                state == DefaultDataMnoEligibilityState.NOT_ROAMING ||
+                state == DefaultDataMnoEligibilityState.NOT_ON_MOBILE_DATA
 }
 
 data class MeasurementRequirements(
