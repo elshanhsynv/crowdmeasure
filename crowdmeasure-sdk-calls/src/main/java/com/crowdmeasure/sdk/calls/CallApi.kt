@@ -211,4 +211,10 @@ interface CallUploadQueueClient {
     suspend fun getCandidates(limit: Int = 50): List<CallSessionExport>
     suspend fun markUploaded(sessionIds: List<String>): CallSamplingResult<Unit>
     suspend fun markFailed(sessionIds: List<String>): CallSamplingResult<Unit>
+
+    /**
+     * Whether uploads may use the current network: Wi-Fi is always allowed; mobile data only when
+     * the default data SIM is the configured target MNO (if one is set).
+     */
+    fun evaluateUploadNetwork(): DefaultDataMnoEligibility
 }

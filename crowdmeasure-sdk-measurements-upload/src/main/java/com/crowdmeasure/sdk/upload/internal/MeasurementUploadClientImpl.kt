@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.*
 import com.crowdmeasure.sdk.CrowdMeasureResult
 import com.crowdmeasure.sdk.CrowdMeasureSdk
+import com.crowdmeasure.sdk.DefaultDataMnoEligibility
 import com.crowdmeasure.sdk.upload.*
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -15,11 +16,12 @@ internal object UploadWorkNames {
     const val PREFIX = "com.crowdmeasure.sdk.upload"
     const val PERIODIC = "$PREFIX.periodic"
     const val IMMEDIATE = "$PREFIX.immediate"
+    const val AWAITING_WIFI = "$PREFIX.awaiting_wifi"
     const val TAG = "$PREFIX.owned"
 }
 
 internal class MeasurementUploadClientImpl(
-    context: Context,
+    private val context: Context,
     private val sdk: CrowdMeasureSdk,
     private val config: MeasurementUploadConfig,
 ) : MeasurementUploadClient {
@@ -56,7 +58,7 @@ internal class MeasurementUploadClientImpl(
         val runtime = UploadRuntime.get()
             ?: return MeasurementUploadResult.Failure(MeasurementUploadError.NotInstalled)
         return UploadRuntime.mutex.withLock {
-            executeUpload(runtime, store, limit.coerceIn(1, 1_000))
+            executeUpload(context, runtime, store, limit.coerceIn(1, 1_000))
         }
     }
 
@@ -119,6 +121,7 @@ internal class MeasurementUploadClientImpl(
     private fun cancel() {
         workManager.cancelUniqueWork(UploadWorkNames.PERIODIC)
         workManager.cancelUniqueWork(UploadWorkNames.IMMEDIATE)
+        workManager.cancelUniqueWork(UploadWorkNames.AWAITING_WIFI)
     }
 
     private fun constraints(wifiOnly: Boolean, batteryNotLow: Boolean) = Constraints.Builder()
@@ -137,7 +140,28 @@ internal class MeasurementUploadClientImpl(
             ?: UploadWorkState.UNKNOWN
 }
 
+/** Thrown (wrapped in a transient failure) when the current network must not be used for uploads. */
+internal class UploadNetworkNotEligibleException(val eligibility: DefaultDataMnoEligibility) :
+    IllegalStateException("Upload network not eligible: ${eligibility.state}")
+
+/** Runs one upload as soon as an unmetered (Wi-Fi) network is available. */
+internal fun enqueueUploadOnWifi(context: Context) {
+    val request = OneTimeWorkRequestBuilder<MeasurementUploadWorker>()
+        .setConstraints(
+            Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build()
+        )
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+        .addTag(UploadWorkNames.TAG)
+        .build()
+    WorkManager.getInstance(context).enqueueUniqueWork(
+        UploadWorkNames.AWAITING_WIFI,
+        ExistingWorkPolicy.KEEP,
+        request,
+    )
+}
+
 internal suspend fun executeUpload(
+    context: Context,
     runtime: InstalledUploadRuntime,
     store: UploadStore,
     limit: Int,
@@ -161,6 +185,23 @@ internal suspend fun executeUpload(
             )
         )
         return MeasurementUploadResult.Success(0)
+    }
+    // Never send over mobile data from a SIM that is not the target MNO: it would charge the user.
+    val network = runtime.sdk.requirements.evaluateUploadNetwork()
+    if (!network.allowsCollection) {
+        runCatching { enqueueUploadOnWifi(context) }
+        store.record(
+            UploadRun(
+                System.currentTimeMillis(),
+                UploadRunOutcome.SKIPPED,
+                UploadRunCode.WAITING_FOR_WIFI,
+                0,
+                "Network not eligible: ${network.state}",
+            )
+        )
+        return MeasurementUploadResult.Failure(
+            MeasurementUploadError.TransientFailure(UploadNetworkNotEligibleException(network))
+        )
     }
     val installId = try {
         runtime.installationIdProvider.getInstallationId()

@@ -46,11 +46,17 @@ internal class MeasurementUploadWorker(
             return Result.success()
         }
         return try {
-            when (val result = executeUpload(runtime, store, runtime.config.defaultBatchSize)) {
+            when (val result = executeUpload(applicationContext, runtime, store, runtime.config.defaultBatchSize)) {
                 is MeasurementUploadResult.Success -> Result.success()
-                is MeasurementUploadResult.Failure -> when (result.error) {
-                    is MeasurementUploadError.TransientFailure -> Result.retry()
-                    else -> Result.failure(workDataOf(KEY_CODE to result.error.toCode().name))
+                is MeasurementUploadResult.Failure -> {
+                    val error = result.error
+                    when {
+                        // A Wi-Fi-constrained upload has been queued; no backoff retry needed.
+                        error is MeasurementUploadError.TransientFailure &&
+                                error.cause is UploadNetworkNotEligibleException -> Result.success()
+                        error is MeasurementUploadError.TransientFailure -> Result.retry()
+                        else -> Result.failure(workDataOf(KEY_CODE to error.toCode().name))
+                    }
                 }
             }
         } finally {

@@ -82,6 +82,39 @@ internal class DefaultDataMnoEligibilityEvaluator(
         )
     }
 
+    /**
+     * Whether network requests (uploads) may run right now without charging a non-target SIM:
+     * allowed on any non-cellular network; on mobile data (or an unknown network) only when the
+     * default data SIM is the target MNO. Roaming is not considered here.
+     */
+    fun evaluateForNetworkRequests(): DefaultDataMnoEligibility {
+        val required = requiredMnoId ?: return DefaultDataMnoEligibility()
+        val activeNetworkIsCellular = activeNetworkIsCellular()
+        val homeMnoId = if (activeNetworkIsCellular == false) null else defaultDataHomeMnoId()
+        return classifyDefaultDataMnoEligibility(
+            requiredMnoId = required,
+            defaultDataMnoId = homeMnoId,
+            activeNetworkIsCellular = activeNetworkIsCellular,
+        )
+    }
+
+    private fun defaultDataHomeMnoId(): String? {
+        if (!hasPhoneStatePermission()) return null
+        val subscriptions = context.getSystemService(SubscriptionManager::class.java) ?: return null
+        val subId = runCatching { SubscriptionManager.getDefaultDataSubscriptionId() }
+            .getOrNull()?.takeIf(SubscriptionManager::isValidSubscriptionId) ?: return null
+        val subscription = runCatching {
+            subscriptions.activeSubscriptionInfoList.orEmpty().firstOrNull { it.subscriptionId == subId }
+        }.getOrNull() ?: return null
+        return listOfNotNull(subscription.mccString, subscription.mncString)
+            .takeIf { it.size == 2 }
+            ?.joinToString(separator = "")
+            ?: runCatching {
+                context.getSystemService(TelephonyManager::class.java)
+                    ?.createForSubscriptionId(subId)?.simOperator
+            }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     /** true = cellular, false = another transport (Wi-Fi, Ethernet…), null = unknown/no network. */
     private fun activeNetworkIsCellular(): Boolean? = runCatching {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)

@@ -31,6 +31,12 @@ internal class CallSamplingClientImpl(private val context: Context) : CallSampli
         override suspend fun markFailed(sessionIds: List<String>): CallSamplingResult<Unit> =
             persist { markFailed(sessionIds.distinct()) }
 
+        override fun evaluateUploadNetwork(): com.crowdmeasure.sdk.DefaultDataMnoEligibility =
+            runtime()?.sdk?.requirements?.evaluateUploadNetwork()
+                ?: com.crowdmeasure.sdk.DefaultDataMnoEligibility(
+                    state = com.crowdmeasure.sdk.DefaultDataMnoEligibilityState.UNAVAILABLE,
+                )
+
         private suspend fun persist(action: suspend CallStore.() -> Unit): CallSamplingResult<Unit> {
             val rt = runtime() ?: return CallSamplingResult.Failure(CallSamplingError.NotInstalled)
             return operational { rt.store.action() }
