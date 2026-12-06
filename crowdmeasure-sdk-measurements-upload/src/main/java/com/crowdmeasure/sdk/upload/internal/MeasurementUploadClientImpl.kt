@@ -5,6 +5,7 @@ import androidx.work.*
 import com.crowdmeasure.sdk.CrowdMeasureResult
 import com.crowdmeasure.sdk.CrowdMeasureSdk
 import com.crowdmeasure.sdk.DefaultDataMnoEligibility
+import com.crowdmeasure.sdk.UploadNetworkResult
 import com.crowdmeasure.sdk.upload.*
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -188,21 +189,7 @@ internal suspend fun executeUpload(
     }
     // Never send over mobile data from a SIM that is not the target MNO: it would charge the user.
     val network = runtime.sdk.requirements.evaluateUploadNetwork()
-    if (!network.allowsCollection) {
-        runCatching { enqueueUploadOnWifi(context) }
-        store.record(
-            UploadRun(
-                System.currentTimeMillis(),
-                UploadRunOutcome.SKIPPED,
-                UploadRunCode.WAITING_FOR_WIFI,
-                0,
-                "Network not eligible: ${network.state}",
-            )
-        )
-        return MeasurementUploadResult.Failure(
-            MeasurementUploadError.TransientFailure(UploadNetworkNotEligibleException(network))
-        )
-    }
+    if (!network.allowsCollection) return waitForWifi(context, store, network)
     val installId = try {
         runtime.installationIdProvider.getInstallationId()
     } catch (error: Exception) {
@@ -213,7 +200,13 @@ internal suspend fun executeUpload(
         )
     }
     val items = candidates.map { MeasurementUploadItem(it, installId) }
-    return when (val result = runtime.uploader.upload(items)) {
+    // Re-checked and bound to the approved network for the duration of the upload.
+    val uploaded = runtime.sdk.requirements.runOnUploadNetwork { runtime.uploader.upload(items) }
+    val uploaderResult = when (uploaded) {
+        is UploadNetworkResult.Completed -> uploaded.value
+        is UploadNetworkResult.NotEligible -> return waitForWifi(context, store, uploaded.eligibility)
+    }
+    return when (val result = uploaderResult) {
         is MeasurementUploaderResult.Success -> {
             val uploadedIds = result.result.uploadedIds.toList()
             val rejectedIds = result.result.rejectedIds.toList()
@@ -262,6 +255,26 @@ internal suspend fun executeUpload(
             finishFailure(store, code, result.error)
         }
     }
+}
+
+private suspend fun waitForWifi(
+    context: Context,
+    store: UploadStore,
+    network: DefaultDataMnoEligibility,
+): MeasurementUploadResult.Failure {
+    runCatching { enqueueUploadOnWifi(context) }
+    store.record(
+        UploadRun(
+            System.currentTimeMillis(),
+            UploadRunOutcome.SKIPPED,
+            UploadRunCode.WAITING_FOR_WIFI,
+            0,
+            "Network not eligible: ${network.state}",
+        )
+    )
+    return MeasurementUploadResult.Failure(
+        MeasurementUploadError.TransientFailure(UploadNetworkNotEligibleException(network))
+    )
 }
 
 private suspend fun finishFailure(

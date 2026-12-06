@@ -29,7 +29,13 @@ internal class MeasurementRunner(
             logger.debug("Measurement settings loaded: endpoint=${settings.endpointUrl}.")
 
             logger.debug("Measurement phase started: HTTP client.")
-            val http = OkHttpClientProvider().create()
+            // With a target MNO, keep probes on the network the eligibility check approved.
+            val probeNetwork = if (config.requiredDefaultDataMnoId != null) {
+                runCatching {
+                    context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork
+                }.getOrNull()
+            } else null
+            val http = OkHttpClientProvider().create(probeNetwork)
 
             logger.debug("Measurement phase started: device.")
             val device = DeviceInfoCollector.collect(versionName = hostVersionName(), context)

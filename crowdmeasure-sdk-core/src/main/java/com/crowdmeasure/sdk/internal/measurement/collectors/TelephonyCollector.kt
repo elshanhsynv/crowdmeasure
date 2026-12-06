@@ -4,7 +4,11 @@ import android.content.Context
 import android.annotation.SuppressLint
 import android.os.Build
 import android.os.SystemClock
+import android.telephony.CellIdentityGsm
+import android.telephony.CellIdentityLte
 import android.telephony.CellIdentityNr
+import android.telephony.CellIdentityTdscdma
+import android.telephony.CellIdentityWcdma
 import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
@@ -20,6 +24,9 @@ import android.telephony.CellInfo as AndroidCellInfo
 import androidx.annotation.RequiresApi
 import androidx.annotation.WorkerThread
 import androidx.core.content.getSystemService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import com.crowdmeasure.sdk.model.CarrierInfo
 import com.crowdmeasure.sdk.model.CellInfo
 import com.crowdmeasure.sdk.model.CellRadio
@@ -102,6 +109,30 @@ internal object TelephonyCollectorLogic {
         }
 
         return best(compatible)
+    }
+
+    /**
+     * Drops cells that belong to another operator than [operator] (the measured SIM's registered
+     * MCC+MNC). Needed on dual SIM, where the platform can return both SIMs' cells together.
+     * Cells without a PLMN are kept. If no registered cell would remain (e.g. network sharing,
+     * where the cell broadcasts another PLMN), registered cells are left as they were.
+     */
+    fun <T> filterCellsOfOperator(
+        cells: List<T>,
+        operator: String?,
+        plmn: (T) -> String?,
+        registered: (T) -> Boolean,
+    ): List<T> {
+        val target = operator?.trim()?.takeIf { it.length >= 5 } ?: return cells
+        fun matches(cell: T) = plmn(cell).let { it == null || it == target }
+        val anyRegisteredMatch = cells.any { registered(it) && matches(it) }
+        return cells.filter { cell ->
+            when {
+                matches(cell) -> true
+                registered(cell) -> !anyRegisteredMatch
+                else -> false
+            }
+        }
     }
 
     fun coarseRatName(dataNetworkType: Int?, displayNetworkType: Int?): String? =
@@ -223,13 +254,26 @@ object TelephonyCollector {
         val locationOn = PlatformChecks.isLocationServicesEnabled(context)
         if (!fineGranted || !locationOn) return base
 
-        val infos: List<AndroidCellInfo> = try {
+        // On dual SIM, allCellInfo merges every modem's cells, so ask the measured SIM's modem
+        // directly and fall back to the merged list; either way keep only that SIM's operator.
+        val perSubscription = if (collectedSimCarriers.size > 1 && selectedCarrier != null) {
+            requestCellInfo(targetTm)
+        } else null
+        val allInfos: List<AndroidCellInfo> = perSubscription ?: try {
             targetTm.allCellInfo.orEmpty()
         } catch (_: SecurityException) {
             return base
         } catch (_: RuntimeException) {
             return base
         }
+        val infos = if (collectedSimCarriers.size > 1) {
+            TelephonyCollectorLogic.filterCellsOfOperator(
+                cells = allInfos,
+                operator = safe { targetTm.networkOperator },
+                plmn = { it.plmn() },
+                registered = { it.isRegistered },
+            )
+        } else allInfos
 
         val nrState = deriveNrState(
             displayInfo = displayInfo,
@@ -256,6 +300,49 @@ object TelephonyCollector {
             serving = parsedServing?.snapshot,
             neighbors = neighbors,
         )
+    }
+
+    private const val CELL_INFO_TIMEOUT_MS = 2_000L
+
+    /** Fresh cell info from this subscription's modem only; null if unavailable or timed out. */
+    @SuppressLint("MissingPermission")
+    private fun requestCellInfo(tm: TelephonyManager): List<AndroidCellInfo>? {
+        val result = AtomicReference<List<AndroidCellInfo>?>(null)
+        val done = CountDownLatch(1)
+        val started = safe {
+            tm.requestCellInfoUpdate(
+                { it.run() },
+                object : TelephonyManager.CellInfoCallback() {
+                    override fun onCellInfo(cellInfo: MutableList<AndroidCellInfo>) {
+                        result.set(cellInfo.toList())
+                        done.countDown()
+                    }
+
+                    override fun onError(errorCode: Int, detail: Throwable?) {
+                        done.countDown()
+                    }
+                },
+            )
+        } != null
+        if (!started) return null
+        try {
+            done.await(CELL_INFO_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return result.get()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun AndroidCellInfo.plmn(): String? {
+        val (mcc, mnc) = when (val id = cellIdentity) {
+            is CellIdentityLte -> id.mccString to id.mncString
+            is CellIdentityNr -> id.mccString to id.mncString
+            is CellIdentityWcdma -> id.mccString to id.mncString
+            is CellIdentityGsm -> id.mccString to id.mncString
+            is CellIdentityTdscdma -> id.mccString to id.mncString
+            else -> null to null
+        }
+        return if (mcc.isNullOrBlank() || mnc.isNullOrBlank()) null else mcc + mnc
     }
 
     private inline fun <T> safe(block: () -> T): T? = try {

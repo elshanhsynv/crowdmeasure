@@ -22,6 +22,9 @@ import com.crowdmeasure.sdk.MeasurementQueueStatus
 import com.crowdmeasure.sdk.MeasurementStore
 import com.crowdmeasure.sdk.RequirementsClient
 import com.crowdmeasure.sdk.SettingsClient
+import com.crowdmeasure.sdk.UploadNetworkResult
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.crowdmeasure.sdk.internal.measurement.MeasurementRunner
 import com.crowdmeasure.sdk.model.Measurement
 import kotlinx.coroutines.Dispatchers
@@ -210,6 +213,27 @@ internal class SdkRequirementsClient(
 
     override fun evaluateUploadNetwork() = mnoEligibilityEvaluator.evaluateForNetworkRequests()
 
+    override suspend fun <T> runOnUploadNetwork(block: suspend () -> T): UploadNetworkResult<T> {
+        if (!mnoEligibilityEvaluator.hasRequiredMno()) return UploadNetworkResult.Completed(block())
+        return ProcessNetworkBinding.mutex.withLock {
+            val state = mnoEligibilityEvaluator.activeNetworkState()
+            val eligibility = mnoEligibilityEvaluator.evaluateForNetworkRequests(state)
+            if (!eligibility.allowsCollection) {
+                return@withLock UploadNetworkResult.NotEligible(eligibility)
+            }
+            val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+            val network = state.network
+            val previous = runCatching { connectivity?.boundNetworkForProcess }.getOrNull()
+            val bound = network != null && connectivity != null &&
+                    runCatching { connectivity.bindProcessToNetwork(network) }.getOrDefault(false)
+            try {
+                UploadNetworkResult.Completed(block())
+            } finally {
+                if (bound) runCatching { connectivity?.bindProcessToNetwork(previous) }
+            }
+        }
+    }
+
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }
@@ -258,4 +282,9 @@ internal class SdkMeasurementQueueClient(
     } catch (error: Exception) {
         CrowdMeasureResult.Failure(CrowdMeasureError.PersistenceFailed(error))
     }
+}
+
+/** Serializes process-wide network binding between uploaders (measurements, calls). */
+internal object ProcessNetworkBinding {
+    val mutex = Mutex()
 }

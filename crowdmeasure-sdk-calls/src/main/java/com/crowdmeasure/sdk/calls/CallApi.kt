@@ -217,4 +217,9 @@ interface CallUploadQueueClient {
      * the default data SIM is the configured target MNO (if one is set).
      */
     fun evaluateUploadNetwork(): DefaultDataMnoEligibility
+
+    /** Runs [block] bound to the current network if it is eligible; see `RequirementsClient`. */
+    suspend fun <T> runOnUploadNetwork(
+        block: suspend () -> T,
+    ): com.crowdmeasure.sdk.UploadNetworkResult<T>
 }
