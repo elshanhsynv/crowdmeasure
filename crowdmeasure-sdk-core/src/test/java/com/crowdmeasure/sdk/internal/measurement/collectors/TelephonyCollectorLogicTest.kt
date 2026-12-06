@@ -140,4 +140,41 @@ class TelephonyCollectorLogicTest {
             ),
         )
     }
+
+    private data class TestCell(val name: String, val plmn: String?, val registered: Boolean)
+
+    private fun filter(cells: List<TestCell>, operator: String?) =
+        TelephonyCollectorLogic.filterCellsOfOperator(cells, operator, { it.plmn }, { it.registered })
+            .map { it.name }
+
+    @Test
+    fun dualSimDropsOtherOperatorsCells() {
+        val cells = listOf(
+            TestCell("ours", "40001", registered = true),
+            TestCell("theirs", "40002", registered = true),
+            TestCell("ourNeighbor", "40001", registered = false),
+            TestCell("theirNeighbor", "40002", registered = false),
+            TestCell("unknownNeighbor", null, registered = false),
+        )
+
+        assertEquals(listOf("ours", "ourNeighbor", "unknownNeighbor"), filter(cells, "40001"))
+    }
+
+    @Test
+    fun keepsRegisteredCellsWhenNoneMatchTheOperator() {
+        val cells = listOf(
+            TestCell("shared", "40099", registered = true),
+            TestCell("neighbor", "40099", registered = false),
+        )
+
+        assertEquals(listOf("shared"), filter(cells, "40001"))
+    }
+
+    @Test
+    fun unknownOperatorKeepsEverything() {
+        val cells = listOf(TestCell("a", "40001", true), TestCell("b", "40002", true))
+
+        assertEquals(listOf("a", "b"), filter(cells, null))
+        assertEquals(listOf("a", "b"), filter(cells, ""))
+    }
 }

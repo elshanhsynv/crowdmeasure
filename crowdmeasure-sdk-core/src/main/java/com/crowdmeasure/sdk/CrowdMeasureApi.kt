@@ -152,10 +152,23 @@ interface RequirementsClient {
 
     /**
      * Whether network requests such as uploads may run on the current network. With
-     * `requiredDefaultDataMnoId` set, mobile data is only allowed when the default data SIM is the
+     * `requiredDefaultDataMnoId` set, mobile data is only allowed when the SIM carrying it is the
      * target MNO; Wi-Fi and other non-cellular networks are always allowed. Roaming is ignored.
      */
     fun evaluateUploadNetwork(): DefaultDataMnoEligibility
+
+    /**
+     * Runs [block] (an upload) only if the current network passes [evaluateUploadNetwork]. With a
+     * target MNO configured, the process is bound to that network while [block] runs, so if it
+     * drops mid-upload the traffic fails instead of moving to another (possibly charged) network.
+     * Calls are serialized because the binding is process-wide.
+     */
+    suspend fun <T> runOnUploadNetwork(block: suspend () -> T): UploadNetworkResult<T>
+}
+
+sealed interface UploadNetworkResult<out T> {
+    data class Completed<T>(val value: T) : UploadNetworkResult<T>
+    data class NotEligible(val eligibility: DefaultDataMnoEligibility) : UploadNetworkResult<Nothing>
 }
 
 fun interface CellularSnapshotClient {

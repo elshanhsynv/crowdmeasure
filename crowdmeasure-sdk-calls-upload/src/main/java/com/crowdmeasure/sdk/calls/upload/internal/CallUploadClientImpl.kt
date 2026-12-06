@@ -113,7 +113,18 @@ internal class CallUploadClientImpl(context: Context, private val config: CallUp
                 val items = candidates.map {
                     CallUploadItem(it.session, it.samples, installId, "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                 }
-                when (val result = config.uploader.upload(items)) {
+                // Re-checked and bound to the approved network for the duration of the upload.
+                val uploaded = runtime.calls.uploadQueue.runOnUploadNetwork { config.uploader.upload(items) }
+                val uploaderResult = when (uploaded) {
+                    is com.crowdmeasure.sdk.UploadNetworkResult.Completed -> uploaded.value
+                    is com.crowdmeasure.sdk.UploadNetworkResult.NotEligible -> {
+                        enqueueUploadOnWifi()
+                        return@withLock CallSamplingResult.Failure(
+                            CallSamplingError.DefaultDataMnoNotEligible(uploaded.eligibility),
+                        )
+                    }
+                }
+                when (val result = uploaderResult) {
                     is CallUploaderResult.Failure -> CallSamplingResult.Failure(result.error)
                     is CallUploaderResult.Success -> {
                         runtime.calls.uploadQueue.markUploaded(result.result.uploadedSessionIds.toList())

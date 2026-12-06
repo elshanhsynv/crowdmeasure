@@ -37,6 +37,12 @@ internal class CallSamplingClientImpl(private val context: Context) : CallSampli
                     state = com.crowdmeasure.sdk.DefaultDataMnoEligibilityState.UNAVAILABLE,
                 )
 
+        override suspend fun <T> runOnUploadNetwork(
+            block: suspend () -> T,
+        ): com.crowdmeasure.sdk.UploadNetworkResult<T> =
+            runtime()?.sdk?.requirements?.runOnUploadNetwork(block)
+                ?: com.crowdmeasure.sdk.UploadNetworkResult.NotEligible(evaluateUploadNetwork())
+
         private suspend fun persist(action: suspend CallStore.() -> Unit): CallSamplingResult<Unit> {
             val rt = runtime() ?: return CallSamplingResult.Failure(CallSamplingError.NotInstalled)
             return operational { rt.store.action() }
