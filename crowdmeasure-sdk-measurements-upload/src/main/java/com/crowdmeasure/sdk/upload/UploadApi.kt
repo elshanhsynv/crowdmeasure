@@ -47,7 +47,12 @@ data class UploadRun(
 
 enum class UploadWorkState { DISABLED, ENQUEUED, RUNNING, BLOCKED, SUCCEEDED, FAILED, CANCELLED, UNKNOWN }
 enum class UploadRunOutcome { SUCCESS, SKIPPED, RETRYING, FAILURE }
-enum class UploadRunCode { OK, NOTHING_TO_UPLOAD, DISABLED, NOT_INSTALLED, BACKEND_REJECTED, TRANSIENT_FAILURE, SERIALIZATION_FAILED, PERSISTENCE_FAILED, UNEXPECTED_ERROR }
+enum class UploadRunCode {
+    OK, NOTHING_TO_UPLOAD, DISABLED, NOT_INSTALLED, BACKEND_REJECTED, TRANSIENT_FAILURE, SERIALIZATION_FAILED, PERSISTENCE_FAILED, UNEXPECTED_ERROR,
+
+    /** On mobile data whose SIM is not the target MNO; the upload waits for Wi-Fi. */
+    WAITING_FOR_WIFI,
+}
 
 sealed interface MeasurementUploadResult<out T> {
     data class Success<T>(val value: T) : MeasurementUploadResult<T>

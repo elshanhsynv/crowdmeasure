@@ -149,6 +149,13 @@ interface SettingsClient {
 interface RequirementsClient {
     fun evaluateManualMeasurement(): MeasurementRequirements
     fun evaluateDefaultDataMno(): DefaultDataMnoEligibility
+
+    /**
+     * Whether network requests such as uploads may run on the current network. With
+     * `requiredDefaultDataMnoId` set, mobile data is only allowed when the default data SIM is the
+     * target MNO; Wi-Fi and other non-cellular networks are always allowed. Roaming is ignored.
+     */
+    fun evaluateUploadNetwork(): DefaultDataMnoEligibility
 }
 
 fun interface CellularSnapshotClient {

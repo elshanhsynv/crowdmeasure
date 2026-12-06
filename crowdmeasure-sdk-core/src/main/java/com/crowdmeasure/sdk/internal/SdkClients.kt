@@ -208,6 +208,8 @@ internal class SdkRequirementsClient(
 
     override fun evaluateDefaultDataMno() = mnoEligibilityEvaluator.evaluate()
 
+    override fun evaluateUploadNetwork() = mnoEligibilityEvaluator.evaluateForNetworkRequests()
+
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }

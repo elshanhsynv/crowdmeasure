@@ -47,6 +47,7 @@ private object CallUploadDataStores {
 internal object CallUploadWorkNames {
     const val PERIODIC = "com.crowdmeasure.sdk.calls.upload.periodic"
     const val IMMEDIATE = "com.crowdmeasure.sdk.calls.upload.immediate"
+    const val AWAITING_WIFI = "com.crowdmeasure.sdk.calls.upload.awaiting_wifi"
 }
 
 internal class CallUploadClientImpl(context: Context, private val config: CallUploadConfig) : CallUploadClient {
@@ -99,6 +100,15 @@ internal class CallUploadClientImpl(context: Context, private val config: CallUp
             try {
                 val candidates = runtime.calls.uploadQueue.getCandidates((limit ?: config.defaultBatchSize).coerceIn(1, 400))
                 if (candidates.isEmpty()) return@withLock CallSamplingResult.Success(0)
+                // Never send over mobile data from a SIM that is not the target MNO: it would
+                // charge the user. Wait for Wi-Fi instead.
+                val network = runtime.calls.uploadQueue.evaluateUploadNetwork()
+                if (!network.allowsCollection) {
+                    enqueueUploadOnWifi()
+                    return@withLock CallSamplingResult.Failure(
+                        CallSamplingError.DefaultDataMnoNotEligible(network),
+                    )
+                }
                 val installId = config.installationIdProvider?.getInstallationId() ?: installationId()
                 val items = candidates.map {
                     CallUploadItem(it.session, it.samples, installId, "${Build.MANUFACTURER} ${Build.MODEL}".trim())
@@ -183,6 +193,20 @@ internal class CallUploadClientImpl(context: Context, private val config: CallUp
     private fun cancel() {
         workManager.cancelUniqueWork(CallUploadWorkNames.PERIODIC)
         workManager.cancelUniqueWork(CallUploadWorkNames.IMMEDIATE)
+        workManager.cancelUniqueWork(CallUploadWorkNames.AWAITING_WIFI)
+    }
+
+    /** Runs one upload as soon as an unmetered (Wi-Fi) network is available. */
+    private fun enqueueUploadOnWifi() {
+        runCatching {
+            workManager.enqueueUniqueWork(
+                CallUploadWorkNames.AWAITING_WIFI,
+                ExistingWorkPolicy.KEEP,
+                OneTimeWorkRequestBuilder<CallUploadWorker>()
+                    .setConstraints(constraints(wifiOnly = true))
+                    .build(),
+            )
+        }
     }
 
     private fun constraints(wifiOnly: Boolean) = Constraints.Builder()
@@ -204,7 +228,12 @@ internal class CallUploadWorker(context: Context, params: WorkerParameters) : Co
         val runtime = CallUploadRuntime.get() ?: return Result.failure(workDataOf("code" to "NOT_INSTALLED"))
         return when (val result = CallUploadClientImpl(applicationContext, runtime.config).uploadPending()) {
             is CallSamplingResult.Success -> Result.success()
-            is CallSamplingResult.Failure -> if (result.error is CallSamplingError.TransientFailure) Result.retry() else Result.failure()
+            is CallSamplingResult.Failure -> when (result.error) {
+                is CallSamplingError.TransientFailure -> Result.retry()
+                // A Wi-Fi-constrained upload has been queued; nothing to retry here.
+                is CallSamplingError.DefaultDataMnoNotEligible -> Result.success()
+                else -> Result.failure()
+            }
         }
     }
 }

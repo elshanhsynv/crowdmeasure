@@ -27,7 +27,8 @@ object NetworkCollector {
         val wifi = if (config.collectors.wifiEnabled && transport == TransportType.WIFI) {
             WifiCollector.collect(context)
         } else null
-        val cell = if (config.collectors.cellularEnabled && transport == TransportType.CELL) {
+        // Cell radio info is read passively (no traffic), so it is collected on every transport.
+        val cell = if (config.collectors.cellularEnabled) {
             TelephonyCollector.collect(context)
         } else null
 
