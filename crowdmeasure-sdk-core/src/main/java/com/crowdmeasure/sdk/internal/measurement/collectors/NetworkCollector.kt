@@ -15,12 +15,20 @@ import okhttp3.OkHttpClient
 
 object NetworkCollector {
 
+    /** [allowNetworkRequests] false skips the public IP lookup (it would use charged mobile data). */
     @RequiresApi(Build.VERSION_CODES.Q)
-    suspend fun collect(context: Context, okHttp: OkHttpClient, config: CrowdMeasureConfig): NetworkEnvironment {
+    suspend fun collect(
+        context: Context,
+        okHttp: OkHttpClient,
+        config: CrowdMeasureConfig,
+        allowNetworkRequests: Boolean = true,
+    ): NetworkEnvironment {
         val cm = context.getSystemService<ConnectivityManager>()
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
         val transport = caps.toTransportType()
-        val ip = if (config.collectors.publicIpEnabled && config.publicIpPolicy == PublicIpPolicy.RAW) {
+        val ip = if (allowNetworkRequests && config.collectors.publicIpEnabled &&
+            config.publicIpPolicy == PublicIpPolicy.RAW
+        ) {
             IpCollector.collect(okHttp)
         } else IpInfo()
 

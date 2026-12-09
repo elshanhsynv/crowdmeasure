@@ -58,14 +58,15 @@ class CrowdMeasureSdk private constructor(
                 context = appContext,
                 databaseName = config.databaseName,
             )
+            val networkEligibility = DefaultDataMnoEligibilityEvaluator(
+                appContext,
+                config.requiredDefaultDataMnoId,
+                config.requireNotRoaming,
+            )
             val requirements = SdkRequirementsClient(
                 context = appContext,
                 collectors = config.collectors,
-                mnoEligibilityEvaluator = DefaultDataMnoEligibilityEvaluator(
-                    appContext,
-                    config.requiredDefaultDataMnoId,
-                    config.requireNotRoaming,
-                ),
+                mnoEligibilityEvaluator = networkEligibility,
             )
 
             return CrowdMeasureSdk(
@@ -75,6 +76,7 @@ class CrowdMeasureSdk private constructor(
                     settingsStore = resolvedSettingsStore,
                     measurementStore = resolvedMeasurementStore,
                     requirementsClient = requirements,
+                    networkEligibility = networkEligibility,
                 ),
                 data = SdkDataClient(appContext, resolvedMeasurementStore, resolvedSettingsStore),
                 settings = SdkSettingsClient(resolvedSettingsStore),

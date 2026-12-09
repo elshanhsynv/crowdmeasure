@@ -170,8 +170,6 @@ internal class CallSampler(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + callsExceptionHandler)
     private var sampling: Job? = null
     private val active = MutableStateFlow<CallSession?>(null)
-    private var mnoMonitor: DefaultDataMnoMonitor? = null
-    private val mnoFinishMutex = Mutex()
     private val lifecycleMutex = Mutex()
 
     fun launchStop(source: CallSource): Job = scope.launch { stop(source) }
@@ -206,7 +204,8 @@ internal class CallSampler(
             settings.recordMissed(CallRunCode.CALL_NOT_ACTIVE)
             return
         }
-        val requirements = context.requirements(sdk.requirements.evaluateDefaultDataMno())
+        // Call sampling only reads radio/location data (no traffic), so it runs on any operator.
+        val requirements = context.requirements()
         if (!requirements.canStart) {
             settings.recordMissed(requirements.failureCode())
             return
@@ -218,13 +217,6 @@ internal class CallSampler(
         }
         active.value = store.startSession(type, source, config.sampleIntervalSeconds, context.transportFor(source))
         settings.clearMissed()
-        if (requirements.defaultDataMnoEligibility.state !=
-            com.crowdmeasure.sdk.DefaultDataMnoEligibilityState.UNRESTRICTED
-        ) {
-            mnoMonitor = DefaultDataMnoMonitor(context) {
-                scope.launch { finishForIneligibleMno() }
-            }.also { it.start() }
-        }
         sampling = scope.launch {
             try {
                 sampleLoop()
@@ -241,11 +233,6 @@ internal class CallSampler(
             val session = active.value ?: break
             if (!context.isCallSourceActive(session.callSource)) {
                 finishCurrent()
-                break
-            }
-            val eligibility = sdk.requirements.evaluateDefaultDataMno()
-            if (!eligibility.allowsCollection) {
-                finishForIneligibleMno(eligibility)
                 break
             }
             val at = System.currentTimeMillis()
@@ -268,26 +255,16 @@ internal class CallSampler(
                         dataUsage = dataUsage.await(),
                     )
                 }
-                val saved = mnoFinishMutex.withLock {
-                    val canSave = active.value?.sessionId == session.sessionId &&
-                            sdk.requirements.evaluateDefaultDataMno().allowsCollection
-                    if (canSave) {
-                        store.insertSample(
-                            session.sessionId,
-                            at,
-                            at - session.startedAtUtcMs,
-                            sample.cell,
-                            sample.location,
-                            sample.dataUsage,
-                            context.transportFor(session.callSource),
-                        )
-                    }
-                    canSave
-                }
-                if (!saved) {
-                    finishForIneligibleMno()
-                    break
-                }
+                if (active.value?.sessionId != session.sessionId) break
+                store.insertSample(
+                    session.sessionId,
+                    at,
+                    at - session.startedAtUtcMs,
+                    sample.cell,
+                    sample.location,
+                    sample.dataUsage,
+                    context.transportFor(session.callSource),
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -310,8 +287,6 @@ internal class CallSampler(
         }
         sampling?.cancelAndJoin()
         sampling = null
-        mnoMonitor?.stop()
-        mnoMonitor = null
         if (session == null) return@withLock
         try {
             store.finishSession(session.sessionId, System.currentTimeMillis(), "call_ended")
@@ -328,37 +303,11 @@ internal class CallSampler(
     private suspend fun finishCurrent() {
         val session = active.value ?: return
         sampling = null
-        mnoMonitor?.stop()
-        mnoMonitor = null
         try {
             store.finishSession(session.sessionId, System.currentTimeMillis(), "call_ended")
         } finally {
             active.value = null
         }
-    }
-
-    private suspend fun finishForIneligibleMno(
-        eligibility: com.crowdmeasure.sdk.DefaultDataMnoEligibility =
-            sdk.requirements.evaluateDefaultDataMno(),
-    ) {
-        if (eligibility.allowsCollection) return
-        val session = mnoFinishMutex.withLock {
-            active.value?.also {
-                active.value = null
-                mnoMonitor?.stop()
-                mnoMonitor = null
-            }
-        } ?: return
-        store.finishSession(
-            session.sessionId,
-            System.currentTimeMillis(),
-            if (eligibility.state == com.crowdmeasure.sdk.DefaultDataMnoEligibilityState.ROAMING) {
-                "roaming"
-            } else {
-                "target_mno_not_eligible"
-            },
-        )
-        settings.recordMissed(context.requirements(eligibility).failureCode())
     }
 
     /**
@@ -369,8 +318,6 @@ internal class CallSampler(
         Log.e(TAG, "Call sampling failed", error)
         val session = active.value
         sampling = null
-        mnoMonitor?.stop()
-        mnoMonitor = null
         active.value = null
         if (session != null) {
             bestEffort { store.finishSession(session.sessionId, System.currentTimeMillis(), "sampling_failed") }

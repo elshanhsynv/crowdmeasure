@@ -40,6 +40,7 @@ internal class SdkMeasurementClient(
     settingsStore: CrowdMeasureSettingsStore,
     private val measurementStore: MeasurementStore,
     private val requirementsClient: RequirementsClient,
+    networkEligibility: DefaultDataMnoEligibilityEvaluator,
 ) : MeasurementClient {
     private val logger = config.logger
     private val runner = MeasurementRunner(
@@ -48,6 +49,7 @@ internal class SdkMeasurementClient(
         config,
         Dispatchers.IO,
         logger,
+        networkEligibility,
     )
 
     override suspend fun runAndSave(): CrowdMeasureResult<Measurement> {
@@ -67,12 +69,8 @@ internal class SdkMeasurementClient(
                 CrowdMeasureError.MissingPermissions(requirements.missingPermissions),
             )
         }
-        if (!requirements.defaultDataMnoEligibility.allowsCollection) {
-            logger.warn("Measurement blocked: default data MNO is not eligible.")
-            return CrowdMeasureResult.Failure(
-                CrowdMeasureError.DefaultDataMnoNotEligible(requirements.defaultDataMnoEligibility),
-            )
-        }
+        // The target MNO / roaming rules never block a measurement: passive data is collected on
+        // any operator, and MeasurementRunner skips only the requests that would use mobile data.
 //        if (!requirements.locationServicesEnabled) {
 //            logger.warn("Measurement blocked: location services are disabled.")
 //            return CrowdMeasureResult.Failure(CrowdMeasureError.LocationServicesDisabled)
@@ -211,13 +209,13 @@ internal class SdkRequirementsClient(
 
     override fun evaluateDefaultDataMno() = mnoEligibilityEvaluator.evaluate()
 
-    override fun evaluateUploadNetwork() = mnoEligibilityEvaluator.evaluateForNetworkRequests()
+    override fun evaluateUploadNetwork() = mnoEligibilityEvaluator.evaluate()
 
     override suspend fun <T> runOnUploadNetwork(block: suspend () -> T): UploadNetworkResult<T> {
-        if (!mnoEligibilityEvaluator.hasRequiredMno()) return UploadNetworkResult.Completed(block())
+        if (!mnoEligibilityEvaluator.isRestricted()) return UploadNetworkResult.Completed(block())
         return ProcessNetworkBinding.mutex.withLock {
             val state = mnoEligibilityEvaluator.activeNetworkState()
-            val eligibility = mnoEligibilityEvaluator.evaluateForNetworkRequests(state)
+            val eligibility = mnoEligibilityEvaluator.evaluate(state)
             if (!eligibility.allowsCollection) {
                 return@withLock UploadNetworkResult.NotEligible(eligibility)
             }

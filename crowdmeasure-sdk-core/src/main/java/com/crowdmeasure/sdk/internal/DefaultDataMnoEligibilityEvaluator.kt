@@ -31,38 +31,23 @@ internal class DefaultDataMnoEligibilityEvaluator(
 
     fun isRestricted(): Boolean = requiredMnoId != null || requireNotRoaming
 
-    fun hasRequiredMno(): Boolean = requiredMnoId != null
-
-    fun evaluate(): DefaultDataMnoEligibility = evaluate(activeNetworkState(), requireNotRoaming)
-
     /**
-     * Whether network requests (uploads) may run on [network] without charging a non-target SIM:
-     * allowed on any non-cellular network; on mobile data (or an unknown network) only when the
-     * SIM carrying the data is the target MNO. Roaming is not considered here.
+     * Whether network requests (IP lookup, performance probe, uploads) may run on [network]
+     * without charging the user: always on Wi-Fi and other non-cellular networks; on mobile data
+     * (or an unknown network) only when the SIM carrying the data is the target MNO (if set) and,
+     * with `requireNotRoaming`, is not roaming. Passive collection is never restricted.
      */
-    fun evaluateForNetworkRequests(
-        network: ActiveNetworkState = activeNetworkState(),
-    ): DefaultDataMnoEligibility =
-        if (requiredMnoId == null) DefaultDataMnoEligibility()
-        else evaluate(network, requireNotRoaming = false)
-
-    private fun evaluate(
-        network: ActiveNetworkState,
-        requireNotRoaming: Boolean,
-    ): DefaultDataMnoEligibility {
+    fun evaluate(network: ActiveNetworkState = activeNetworkState()): DefaultDataMnoEligibility {
         val configuredMnoId = requiredMnoId
-        if (configuredMnoId == null && !requireNotRoaming) return DefaultDataMnoEligibility()
-
-        // The target MNO is only enforced while traffic goes over mobile data.
-        val skipMnoCheck = configuredMnoId != null && network.isCellular == false
-        if (skipMnoCheck && !requireNotRoaming) {
+        if (!isRestricted()) return DefaultDataMnoEligibility()
+        if (network.isCellular == false) {
             return classifyDefaultDataMnoEligibility(
                 requiredMnoId = configuredMnoId,
                 defaultDataMnoId = null,
+                requireNotRoaming = requireNotRoaming,
                 activeNetworkIsCellular = false,
             )
         }
-        val required = configuredMnoId.takeUnless { skipMnoCheck }
         val unavailable = DefaultDataMnoEligibility(
             state = DefaultDataMnoEligibilityState.UNAVAILABLE,
             requiredMnoId = configuredMnoId,
@@ -86,7 +71,7 @@ internal class DefaultDataMnoEligibilityEvaluator(
         val dataTelephony = runCatching {
             telephony.createForSubscriptionId(dataSubscriptionId)
         }.getOrElse { return unavailable }
-        val homeMnoId = if (required == null) {
+        val homeMnoId = if (configuredMnoId == null) {
             null
         } else {
             listOfNotNull(subscription.mccString, subscription.mncString)
@@ -144,9 +129,8 @@ internal class DefaultDataMnoEligibilityEvaluator(
 }
 
 /**
- * [activeNetworkIsCellular]: when `false` the target MNO is not enforced (the device is on
- * Wi-Fi or another non-cellular network). `null` (unknown) keeps the check, to fail closed.
- * The roaming requirement is enforced regardless of the active network.
+ * [activeNetworkIsCellular]: when `false` (Wi-Fi or another non-cellular network) nothing is
+ * enforced. `null` (unknown) keeps the checks, to fail closed.
  */
 internal fun classifyDefaultDataMnoEligibility(
     requiredMnoId: String?,
@@ -157,6 +141,14 @@ internal fun classifyDefaultDataMnoEligibility(
 ): DefaultDataMnoEligibility {
     val required = requiredMnoId?.trim()?.takeIf { it.isNotEmpty() }
     if (required == null && !requireNotRoaming) return DefaultDataMnoEligibility()
+    // Wi-Fi and other non-cellular traffic is never charged to a SIM.
+    if (activeNetworkIsCellular == false) {
+        return DefaultDataMnoEligibility(
+            state = DefaultDataMnoEligibilityState.NOT_ON_MOBILE_DATA,
+            requiredMnoId = required,
+            requireNotRoaming = requireNotRoaming,
+        )
+    }
     if (requireNotRoaming && defaultDataRoaming == null) {
         return DefaultDataMnoEligibility(
             state = DefaultDataMnoEligibilityState.UNAVAILABLE,
@@ -170,14 +162,6 @@ internal fun classifyDefaultDataMnoEligibility(
             requiredMnoId = required,
             requireNotRoaming = true,
             defaultDataRoaming = true,
-        )
-    }
-    if (required != null && activeNetworkIsCellular == false) {
-        return DefaultDataMnoEligibility(
-            state = DefaultDataMnoEligibilityState.NOT_ON_MOBILE_DATA,
-            requiredMnoId = required,
-            requireNotRoaming = requireNotRoaming,
-            defaultDataRoaming = defaultDataRoaming,
         )
     }
     val resolved = if (required == null) null else defaultDataMnoId?.trim()?.takeIf { it.isNotEmpty() }

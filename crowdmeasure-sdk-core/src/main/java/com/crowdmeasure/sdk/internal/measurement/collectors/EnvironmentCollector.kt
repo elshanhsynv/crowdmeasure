@@ -12,12 +12,17 @@ object EnvironmentCollector {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     @WorkerThread
-    suspend fun collect(context: Context, okHttp: OkHttpClient, config: CrowdMeasureConfig): EnvironmentInfo {
+    suspend fun collect(
+        context: Context,
+        okHttp: OkHttpClient,
+        config: CrowdMeasureConfig,
+        allowNetworkRequests: Boolean = true,
+    ): EnvironmentInfo {
         val location = if (config.collectors.locationEnabled && PlatformChecks.hasCoarseLocation(context)) {
             LocationCollector.tryGetCoarseOneShot(context)
         } else null
 
-        val networkCollector = NetworkCollector.collect(context, okHttp, config)
+        val networkCollector = NetworkCollector.collect(context, okHttp, config, allowNetworkRequests)
         val diagnosticsCollector = DiagnosticsCollector.collect(context)
 
 
