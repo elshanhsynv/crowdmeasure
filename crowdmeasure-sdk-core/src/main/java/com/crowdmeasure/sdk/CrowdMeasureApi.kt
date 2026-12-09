@@ -124,7 +124,9 @@ data class MeasurementRequirements(
     val canRun: Boolean
         get() = supportedAndroidVersion &&
 //                locationServicesEnabled &&
-                missingPermissions.isEmpty() && defaultDataMnoEligibility.allowsCollection
+                missingPermissions.isEmpty()
+    // defaultDataMnoEligibility does not block a measurement: it only decides whether the IP
+    // lookup and performance probe run (see RequirementsClient.evaluateUploadNetwork).
 }
 
 interface MeasurementClient {
@@ -148,12 +150,14 @@ interface SettingsClient {
 
 interface RequirementsClient {
     fun evaluateManualMeasurement(): MeasurementRequirements
+    /** Same rule as [evaluateUploadNetwork]; kept for existing callers. */
     fun evaluateDefaultDataMno(): DefaultDataMnoEligibility
 
     /**
-     * Whether network requests such as uploads may run on the current network. With
-     * `requiredDefaultDataMnoId` set, mobile data is only allowed when the SIM carrying it is the
-     * target MNO; Wi-Fi and other non-cellular networks are always allowed. Roaming is ignored.
+     * Whether network requests (IP lookup, performance probe, uploads) may run on the current
+     * network. Wi-Fi and other non-cellular networks are always allowed. On mobile data, the SIM
+     * carrying it must be the target MNO (`requiredDefaultDataMnoId`, if set) and, with
+     * `requireNotRoaming`, must not be roaming.
      */
     fun evaluateUploadNetwork(): DefaultDataMnoEligibility
 

@@ -21,6 +21,7 @@ internal class MeasurementRunner(
     private val config: CrowdMeasureConfig,
     private val io: CoroutineDispatcher,
     private val logger: CrowdMeasureLogger,
+    private val networkEligibility: com.crowdmeasure.sdk.internal.DefaultDataMnoEligibilityEvaluator,
 ) {
     suspend fun runOnce(): Result<Measurement> = withContext(io) {
         runCatching {
@@ -29,12 +30,18 @@ internal class MeasurementRunner(
             logger.debug("Measurement settings loaded: endpoint=${settings.endpointUrl}.")
 
             logger.debug("Measurement phase started: HTTP client.")
-            // With a target MNO, keep probes on the network the eligibility check approved.
-            val probeNetwork = if (config.requiredDefaultDataMnoId != null) {
-                runCatching {
-                    context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork
-                }.getOrNull()
-            } else null
+            // Passive data is collected on any operator. The IP lookup and performance probe use
+            // the network, so they run only where that cannot charge the user (Wi-Fi, or the
+            // target MNO's mobile data when not roaming), and stay on the approved network.
+            val activeNetwork = networkEligibility.activeNetworkState()
+            val eligibility = networkEligibility.evaluate(activeNetwork)
+            val networkRequestsAllowed = eligibility.allowsCollection
+            if (!networkRequestsAllowed) {
+                logger.info(
+                    "Network requests skipped (IP lookup, performance probe): ${eligibility.state}.",
+                )
+            }
+            val probeNetwork = if (networkEligibility.isRestricted()) activeNetwork.network else null
             val http = OkHttpClientProvider().create(probeNetwork)
 
             logger.debug("Measurement phase started: device.")
@@ -45,7 +52,7 @@ internal class MeasurementRunner(
             )
 
             logger.debug("Measurement phase started: environment.")
-            val environment = EnvironmentCollector.collect(context, http, config)
+            val environment = EnvironmentCollector.collect(context, http, config, networkRequestsAllowed)
             logger.info(
                 "Environment snapshot collected: transport=${environment.network.transport}, " +
                         "wifi=${environment.network.wifi != null}, " +
@@ -53,7 +60,7 @@ internal class MeasurementRunner(
                         "location=${environment.location != null}.",
             )
 
-            val performance = if (config.collectors.performanceEnabled) {
+            val performance = if (config.collectors.performanceEnabled && networkRequestsAllowed) {
                 logger.debug("Measurement phase started: performance probe.")
                 PerformanceCollector.run(
                     http,
@@ -69,7 +76,10 @@ internal class MeasurementRunner(
                     )
                 }
             } else {
-                logger.info("Performance probe skipped: collector disabled.")
+                logger.info(
+                    if (networkRequestsAllowed) "Performance probe skipped: collector disabled."
+                    else "Performance probe skipped: network not eligible.",
+                )
                 com.crowdmeasure.sdk.model.PerformanceInfo(endpointId = settings.endpointUrl)
             }
 

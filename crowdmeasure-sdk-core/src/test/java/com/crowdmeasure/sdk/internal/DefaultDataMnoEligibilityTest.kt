@@ -61,7 +61,7 @@ class DefaultDataMnoEligibilityTest {
     }
 
     @Test
-    fun roamingStillBlocksWhenNotOnMobileData() {
+    fun wifiIsNeverRestrictedEvenWhenRoaming() {
         val result = classifyDefaultDataMnoEligibility(
             requiredMnoId = "40001",
             defaultDataMnoId = null,
@@ -70,8 +70,34 @@ class DefaultDataMnoEligibilityTest {
             activeNetworkIsCellular = false,
         )
 
+        assertEquals(DefaultDataMnoEligibilityState.NOT_ON_MOBILE_DATA, result.state)
+        assertTrue(result.allowsCollection)
+    }
+
+    @Test
+    fun roamingOnMobileDataBlocksEvenOnTargetMno() {
+        val result = classifyDefaultDataMnoEligibility(
+            requiredMnoId = "40001",
+            defaultDataMnoId = "40001",
+            requireNotRoaming = true,
+            defaultDataRoaming = true,
+            activeNetworkIsCellular = true,
+        )
+
         assertEquals(DefaultDataMnoEligibilityState.ROAMING, result.state)
         assertFalse(result.allowsCollection)
+    }
+
+    @Test
+    fun ineligibleNetworkNoLongerBlocksMeasurement() {
+        val requirements = com.crowdmeasure.sdk.MeasurementRequirements(
+            supportedAndroidVersion = true,
+            locationServicesEnabled = true,
+            missingPermissions = emptySet(),
+            defaultDataMnoEligibility = classifyDefaultDataMnoEligibility("40001", "40002"),
+        )
+
+        assertTrue(requirements.canRun)
     }
 
     @Test

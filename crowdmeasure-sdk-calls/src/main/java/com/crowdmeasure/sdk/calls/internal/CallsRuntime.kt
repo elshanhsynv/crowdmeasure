@@ -88,7 +88,7 @@ internal data class InstalledCallsRuntime(
     val sampler: CallSampler,
 ) {
     fun requirements(): CallSamplingRequirements =
-        context.requirements(sdk.requirements.evaluateDefaultDataMno())
+        context.requirements() // call sampling is not restricted by operator or roaming
 }
 
 internal object CallsRuntime {
