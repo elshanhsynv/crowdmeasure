@@ -178,6 +178,19 @@ object LocationCollector {
                         finish(location)
                     }
 
+                    // On API 29 (our minSdk) every LocationListener method is abstract; the
+                    // provider callbacks only became default methods in API 30. Without these
+                    // overrides the system's immediate onProviderDisabled call (provider off,
+                    // e.g. Google Location Accuracy disabled) crashes with AbstractMethodError.
+                    override fun onProviderEnabled(provider: String) = Unit
+
+                    override fun onProviderDisabled(provider: String) {
+                        // No network fix is coming: move straight on to the next strategy.
+                        // finish() is idempotent, so a later timeout/cancel is harmless.
+                        runCatching { lm.removeUpdates(this) }
+                        finish(null)
+                    }
+
                     @Deprecated("Deprecated in Java")
                     override fun onStatusChanged(
                         provider: String?,
