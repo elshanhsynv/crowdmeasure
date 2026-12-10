@@ -22,6 +22,7 @@ object NetworkCollector {
         okHttp: OkHttpClient,
         config: CrowdMeasureConfig,
         allowNetworkRequests: Boolean = true,
+        measurementStartElapsedRealtimeMs: Long? = null,
     ): NetworkEnvironment {
         val cm = context.getSystemService<ConnectivityManager>()
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
@@ -37,7 +38,10 @@ object NetworkCollector {
         } else null
         // Cell radio info is read passively (no traffic), so it is collected on every transport.
         val cell = if (config.collectors.cellularEnabled) {
-            TelephonyCollector.collect(context)
+            TelephonyCollector.collect(
+                context,
+                measurementStartElapsedRealtimeMs = measurementStartElapsedRealtimeMs,
+            )
         } else null
 
         val dataUsage = DataUsageCollector.collect()

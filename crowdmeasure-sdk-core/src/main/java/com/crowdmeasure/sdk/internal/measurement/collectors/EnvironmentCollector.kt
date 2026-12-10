@@ -17,12 +17,19 @@ object EnvironmentCollector {
         okHttp: OkHttpClient,
         config: CrowdMeasureConfig,
         allowNetworkRequests: Boolean = true,
+        measurementStartElapsedRealtimeMs: Long? = null,
     ): EnvironmentInfo {
         val location = if (config.collectors.locationEnabled && PlatformChecks.hasCoarseLocation(context)) {
             LocationCollector.tryGetCoarseOneShot(context)
         } else null
 
-        val networkCollector = NetworkCollector.collect(context, okHttp, config, allowNetworkRequests)
+        val networkCollector = NetworkCollector.collect(
+            context,
+            okHttp,
+            config,
+            allowNetworkRequests,
+            measurementStartElapsedRealtimeMs,
+        )
         val diagnosticsCollector = DiagnosticsCollector.collect(context)
 
 

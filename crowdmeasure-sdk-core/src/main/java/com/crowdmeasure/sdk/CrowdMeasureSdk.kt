@@ -83,7 +83,11 @@ class CrowdMeasureSdk private constructor(
                 requirements = requirements,
                 queue = SdkMeasurementQueueClient(resolvedMeasurementStore),
                 cellular = {
-                    withContext(Dispatchers.IO) { TelephonyCollector.collect(appContext) }
+                    // Offsets in the snapshot are relative to the start of this sample.
+                    val start = android.os.SystemClock.elapsedRealtime()
+                    withContext(Dispatchers.IO) {
+                        TelephonyCollector.collect(appContext, measurementStartElapsedRealtimeMs = start)
+                    }
                 },
                 location = {
                     withContext(Dispatchers.IO) { LocationCollector.tryGetCoarseOneShot(appContext) }
