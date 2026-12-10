@@ -23,34 +23,61 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.milliseconds
 
+internal object LocationSelection {
+    /** A cached fix younger than this is used directly, without asking for a new one. */
+    const val MAX_CACHED_AGE_MS = 2 * 60_000L
+
+    fun isFresh(ageMs: Long?): Boolean = ageMs != null && ageMs in 0..MAX_CACHED_AGE_MS
+
+    /** Index of the newest fix by age (unknown age counts as oldest), or null if none. */
+    fun newestIndex(agesMs: List<Long?>): Int? =
+        agesMs.indices.minByOrNull { agesMs[it]?.takeIf { age -> age >= 0 } ?: Long.MAX_VALUE }
+}
+
 object LocationCollector {
+    private const val CACHED_TIMEOUT_MS = 3_000L
     private const val OVERALL_TIMEOUT_MS = 10_000L
     private const val STRATEGY_TIMEOUT_MS = 6_000L
     private const val CURRENT_LOCATION_TIMEOUT_MS = 5_000L
 
     /**
-     * Best-effort coarse location. Returns null if:
-     *  - permission not granted
-     *  - location services disabled
-     *  - no fix obtained within [OVERALL_TIMEOUT_MS]
+     * Best-effort coarse location, preferring a fresh fix:
+     *  1. A cached fix (fused or platform network last-known) younger than
+     *     [LocationSelection.MAX_CACHED_AGE_MS] is used as is.
+     *  2. Otherwise a new fix is requested (fused current, platform network single update, fused
+     *     single update) within [OVERALL_TIMEOUT_MS].
+     *  3. If none arrives, the newest cached fix is used, however old, rather than none.
      *
-     * Permission must be checked by the caller before invoking; this function
-     * re-checks defensively and returns null rather than throwing.
+     * Returns null if permission is missing, location services are off, or no fix exists at all.
+     * Permission must be checked by the caller; this re-checks defensively and never throws.
      */
     @SuppressLint("MissingPermission")
     suspend fun tryGetCoarseOneShot(context: Context): CoarseLocation? {
         if (!hasCoarsePermission(context)) return null
         if (!isLocationServicesEnabled(context)) return null
 
-        return withTimeoutOrNull(OVERALL_TIMEOUT_MS.milliseconds) {
-            // Strategy 1: Fused last-known / current (lowest latency, no active scan)
-            tryFused(context)
-            // Strategy 2: Platform NETWORK_PROVIDER last-known, then single update
-                ?: tryPlatformNetworkProvider(context)
-                // Strategy 3: Fused single-update (triggers active scan; highest latency)
+        val fusedClient = LocationServices.getFusedLocationProviderClient(context)
+        val cached = listOfNotNull(
+            withTimeoutOrNull(CACHED_TIMEOUT_MS.milliseconds) { awaitLastLocation(context, fusedClient) },
+            platformLastKnown(context),
+        )
+        val newestCached = LocationSelection.newestIndex(cached.map { it.ageMs() })?.let(cached::get)
+        if (newestCached != null && LocationSelection.isFresh(newestCached.ageMs())) {
+            return newestCached.toCoarse()
+        }
+
+        val fresh = withTimeoutOrNull(OVERALL_TIMEOUT_MS.milliseconds) {
+            awaitCurrentLocation(context, fusedClient)?.toCoarse()
+                ?: tryPlatformNetworkSingleUpdate(context)
                 ?: tryFusedSingleUpdate(context)
         }
+        return fresh ?: newestCached?.toCoarse()
     }
+
+    private fun Location.ageMs(): Long? =
+        elapsedRealtimeNanos.takeIf { it > 0 }?.let { nanos ->
+            android.os.SystemClock.elapsedRealtime() - nanos / 1_000_000L
+        }
 
     private fun hasCoarsePermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(
@@ -65,15 +92,8 @@ object LocationCollector {
             ?: false
 
     // -------------------------------------------------------------------------
-    // Strategy 1: Fused Provider (last-known then current)
+    // Fused Provider: last-known (cached) and current (fresh)
     // -------------------------------------------------------------------------
-
-    @RequiresPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-    private suspend fun tryFused(context: Context): CoarseLocation? {
-        val client = LocationServices.getFusedLocationProviderClient(context)
-         return awaitLastLocation(context, client)?.toCoarse()
-            ?: awaitCurrentLocation(context, client)?.toCoarse()
-    }
 
     private suspend fun awaitLastLocation(
         context: Context,
@@ -151,17 +171,17 @@ object LocationCollector {
     // Strategy 2: Platform LocationManager / NETWORK_PROVIDER
     // -------------------------------------------------------------------------
 
-    @RequiresPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-    private suspend fun tryPlatformNetworkProvider(context: Context): CoarseLocation? {
-        val lm = context.getSystemService<LocationManager>() ?: return null
-
-        // Last-known is instant and very common to be present
-        val lastKnown = runCatching {
-            lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+    @SuppressLint("MissingPermission")
+    private fun platformLastKnown(context: Context): Location? =
+        runCatching {
+            context.getSystemService<LocationManager>()
+                ?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
         }.getOrNull()
-        if (lastKnown != null) return lastKnown.toCoarse()
 
-        // No cached fix — request one active update with a timeout
+    /** One active NETWORK_PROVIDER update with a timeout. */
+    @RequiresPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+    private suspend fun tryPlatformNetworkSingleUpdate(context: Context): CoarseLocation? {
+        val lm = context.getSystemService<LocationManager>() ?: return null
         return withTimeoutOrNull(STRATEGY_TIMEOUT_MS.milliseconds) {
             suspendCancellableCoroutine { cont ->
                 val done = AtomicBoolean(false)
