@@ -24,6 +24,8 @@ internal class MeasurementRunner(
     private val networkEligibility: com.crowdmeasure.sdk.internal.DefaultDataMnoEligibilityEvaluator,
 ) {
     suspend fun runOnce(): Result<Measurement> = withContext(io) {
+        // Reference for CellRadioSnapshot.timestampOffsetMs (cell observation time - this).
+        val startElapsedRealtimeMs = android.os.SystemClock.elapsedRealtime()
         runCatching {
             logger.debug("Measurement phase started: settings.")
             val settings = settingsStore.settings.first()
@@ -52,7 +54,13 @@ internal class MeasurementRunner(
             )
 
             logger.debug("Measurement phase started: environment.")
-            val environment = EnvironmentCollector.collect(context, http, config, networkRequestsAllowed)
+            val environment = EnvironmentCollector.collect(
+                context,
+                http,
+                config,
+                networkRequestsAllowed,
+                startElapsedRealtimeMs,
+            )
             logger.info(
                 "Environment snapshot collected: transport=${environment.network.transport}, " +
                         "wifi=${environment.network.wifi != null}, " +

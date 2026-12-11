@@ -177,4 +177,15 @@ class TelephonyCollectorLogicTest {
         assertEquals(listOf("a", "b"), filter(cells, null))
         assertEquals(listOf("a", "b"), filter(cells, ""))
     }
+
+    @Test
+    fun requestsFreshCellsOnlyWhenCachedAreStaleOrDualSim() {
+        val fresh = TelephonyCollectorLogic.MAX_CELL_AGE_MS
+        val stale = TelephonyCollectorLogic.MAX_CELL_AGE_MS + 1
+
+        assertEquals(false, TelephonyCollectorLogic.shouldRequestFreshCells(false, listOf(stale, fresh)))
+        assertEquals(true, TelephonyCollectorLogic.shouldRequestFreshCells(false, listOf(stale, Long.MAX_VALUE)))
+        assertEquals(true, TelephonyCollectorLogic.shouldRequestFreshCells(false, emptyList()))
+        assertEquals(true, TelephonyCollectorLogic.shouldRequestFreshCells(true, listOf(fresh)))
+    }
 }

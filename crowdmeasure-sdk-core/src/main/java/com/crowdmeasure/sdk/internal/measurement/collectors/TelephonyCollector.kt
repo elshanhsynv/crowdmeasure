@@ -135,6 +135,10 @@ internal object TelephonyCollectorLogic {
         }
     }
 
+    /** Whether to ask the modem for fresh cells instead of relying on the cached list. */
+    fun shouldRequestFreshCells(dualSim: Boolean, cachedAgesMs: List<Long>): Boolean =
+        dualSim || cachedAgesMs.none { it <= MAX_CELL_AGE_MS }
+
     fun coarseRatName(dataNetworkType: Int?, displayNetworkType: Int?): String? =
         dataNetworkType?.let(::networkTypeName) ?: displayNetworkType?.let(::networkTypeName)
 
@@ -254,18 +258,26 @@ object TelephonyCollector {
         val locationOn = PlatformChecks.isLocationServicesEnabled(context)
         if (!fineGranted || !locationOn) return base
 
-        // On dual SIM, allCellInfo merges every modem's cells, so ask the measured SIM's modem
-        // directly and fall back to the merged list; either way keep only that SIM's operator.
-        val perSubscription = if (collectedSimCarriers.size > 1 && selectedCarrier != null) {
-            requestCellInfo(targetTm)
-        } else null
-        val allInfos: List<AndroidCellInfo> = perSubscription ?: try {
+        // allCellInfo is Android's cached list and can be minutes or hours old (background apps
+        // rarely trigger a modem refresh). Ask the modem for a fresh reading when nothing cached
+        // is recent, and always on dual SIM, where allCellInfo merges every modem's cells while
+        // the request goes to the measured SIM's modem only. If the fresh request fails or
+        // times out, keep the cached cells rather than saving none.
+        val cached: List<AndroidCellInfo>? = try {
             targetTm.allCellInfo.orEmpty()
         } catch (_: SecurityException) {
-            return base
+            null
         } catch (_: RuntimeException) {
-            return base
+            null
         }
+        val dualSim = collectedSimCarriers.size > 1 && selectedCarrier != null
+        val fresh = if (
+            TelephonyCollectorLogic.shouldRequestFreshCells(
+                dualSim = dualSim,
+                cachedAgesMs = cached.orEmpty().map { it.ageMs() },
+            )
+        ) requestCellInfo(targetTm) else null
+        val allInfos: List<AndroidCellInfo> = fresh ?: cached ?: return base
         val infos = if (collectedSimCarriers.size > 1) {
             TelephonyCollectorLogic.filterCellsOfOperator(
                 cells = allInfos,
@@ -304,7 +316,10 @@ object TelephonyCollector {
 
     private const val CELL_INFO_TIMEOUT_MS = 2_000L
 
-    /** Fresh cell info from this subscription's modem only; null if unavailable or timed out. */
+    /**
+     * Fresh cell info from the modem behind [tm] (for a subscription-specific manager, only that
+     * SIM's modem); null if unavailable, failed or timed out.
+     */
     @SuppressLint("MissingPermission")
     private fun requestCellInfo(tm: TelephonyManager): List<AndroidCellInfo>? {
         val result = AtomicReference<List<AndroidCellInfo>?>(null)
