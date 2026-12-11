@@ -28,7 +28,7 @@ subprojects {
     if (name in sdkProjects) {
         val sdkArtifactId = name.removePrefix("crowdmeasure-sdk-").let { "crowdmeasure-$it" }
         group = "com.crowdmeasure"
-        version = "0.1.0"
+        version = "0.2.0-exp"
         pluginManager.apply("maven-publish")
         plugins.withId("com.android.library") {
             extensions.configure<LibraryExtension> {

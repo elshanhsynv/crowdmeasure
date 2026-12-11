@@ -25,7 +25,7 @@ android {
 dependencies {
     val useMavenLocal = providers.gradleProperty("crowdmeasure.useMavenLocal").orNull == "true"
     fun sdk(module: String) =
-        if (useMavenLocal) "com.crowdmeasure:crowdmeasure-$module:0.1.0" else project(":crowdmeasure-sdk-$module")
+        if (useMavenLocal) "com.crowdmeasure:crowdmeasure-$module:0.2.0-exp" else project(":crowdmeasure-sdk-$module")
 
     implementation(sdk("core"))
     implementation(sdk("background"))
