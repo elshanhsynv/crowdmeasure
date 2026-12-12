@@ -61,10 +61,15 @@ internal class DefaultDataMnoEligibilityEvaluator(
         val dataSubscriptionId = network.subscriptionId?.takeIf(SubscriptionManager::isValidSubscriptionId)
             ?: dataSubscriptionId()
             ?: return unavailable
-        val subscription = runCatching {
+        // READ_PHONE_STATE was checked above, but it can be revoked in between.
+        val subscription = try {
             subscriptions.activeSubscriptionInfoList.orEmpty()
                 .firstOrNull { it.subscriptionId == dataSubscriptionId }
-        }.getOrNull() ?: return unavailable
+        } catch (_: SecurityException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        } ?: return unavailable
 
         val telephony = context.getSystemService(TelephonyManager::class.java)
             ?: return unavailable

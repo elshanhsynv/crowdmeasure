@@ -183,6 +183,23 @@ fun interface LocationSnapshotClient {
     suspend fun collect(): Location?
 }
 
+/** Continuous location for the length of a session, such as a call. */
+fun interface LocationTrackingClient {
+    /**
+     * Starts location updates about every [intervalMs]. Close the returned session to stop them.
+     * Without location permission or location services the session simply has no fixes.
+     */
+    fun start(intervalMs: Long): LocationTrackingSession
+}
+
+interface LocationTrackingSession : AutoCloseable {
+    /** The newest usable fix at most [maxAgeMs] old, waiting up to [timeoutMs] for one; null if none. */
+    suspend fun current(maxAgeMs: Long, timeoutMs: Long): Location?
+
+    /** Stops the location updates. Safe to call more than once. */
+    override fun close()
+}
+
 fun interface DataUsageSnapshotClient {
     suspend fun collect(): DataUsageInfo?
 }

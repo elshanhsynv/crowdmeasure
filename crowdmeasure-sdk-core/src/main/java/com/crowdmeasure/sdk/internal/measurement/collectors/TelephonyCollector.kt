@@ -12,6 +12,7 @@ import android.telephony.CellIdentityWcdma
 import android.telephony.CellInfoGsm
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
+import android.telephony.CellInfoTdscdma
 import android.telephony.CellInfoWcdma
 import android.telephony.CellSignalStrength
 import android.telephony.CellSignalStrengthNr
@@ -349,7 +350,9 @@ object TelephonyCollector {
     }
 
     private fun AndroidCellInfo.plmn(): String? {
-        val (mcc, mnc) = when (val id = cellIdentity) {
+        // CellInfo.getCellIdentity() exists only from API 30; on API 29 (minSdk) it throws
+        // NoSuchMethodError, so read the identity through each subclass's own getter.
+        val (mcc, mnc) = when (val id = cellIdentityApi29()) {
             is CellIdentityLte -> id.mccString to id.mncString
             is CellIdentityNr -> id.mccString to id.mncString
             is CellIdentityWcdma -> id.mccString to id.mncString
@@ -358,6 +361,15 @@ object TelephonyCollector {
             else -> null to null
         }
         return if (mcc.isNullOrBlank() || mnc.isNullOrBlank()) null else mcc + mnc
+    }
+
+    private fun AndroidCellInfo.cellIdentityApi29(): Any? = when (this) {
+        is CellInfoLte -> cellIdentity
+        is CellInfoNr -> cellIdentity
+        is CellInfoWcdma -> cellIdentity
+        is CellInfoGsm -> cellIdentity
+        is CellInfoTdscdma -> cellIdentity
+        else -> null
     }
 
     private inline fun <T> safe(block: () -> T): T? = try {
