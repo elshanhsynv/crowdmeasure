@@ -10,7 +10,7 @@ Several features are **enabled by default** in their persisted settings: backgro
 
 Hosts that need consent before collection must therefore call `disable()` (or `setCellularSamplingEnabled(false)` / `setVoipSamplingEnabled(false)`) until consent is given, and must not call the methods above before then.
 
-Public IP collection stores, exports, and uploads the raw public IP under the legacy serialized `publicIp` field name when `PublicIpPolicy.RAW` is enabled. Hosts that do not want public IP collection should set `publicIpPolicy = PublicIpPolicy.DISABLED` or `collectors.publicIpEnabled = false`. ISP and ASN metadata remain available when the lookup succeeds.
+Public IP collection stores, exports, and uploads the raw public IP under the legacy serialized `publicIp` field name when `PublicIpPolicy.RAW` is enabled. Hosts that do not want public IP collection should set `publicIpPolicy = PublicIpPolicy.DISABLED` or `collectors.publicIpEnabled = false`. ISP and ASN metadata remain available when the lookup succeeds. The lookup sends a request from the device to `ipinfo.io` (and to `api.ipify.org` if that fails), so those services see the device's public IP address.
 
 When the active network is Wi-Fi and fine location is granted, measurements store, export, and upload the network name (`ssid`) and the raw access-point MAC address (`bssidHash`, not hashed despite its name). Both can locate the user. Hosts that do not want them should set `collectors.wifiEnabled = false`.
 

@@ -1,6 +1,7 @@
 package com.crowdmeasure.sdk.internal.measurement.collectors
 
 import android.content.Context
+import android.net.Network
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.annotation.WorkerThread
@@ -20,6 +21,7 @@ object EnvironmentCollector {
         config: CrowdMeasureConfig,
         allowNetworkRequests: Boolean = true,
         measurementStartElapsedRealtimeMs: Long? = null,
+        network: Network? = null,
     ): EnvironmentInfo = coroutineScope {
         // Location can take several seconds; run it alongside the network collectors so the fix
         // and the cell reading describe the same moment instead of being up to ~12 s apart.
@@ -35,6 +37,7 @@ object EnvironmentCollector {
             config,
             allowNetworkRequests,
             measurementStartElapsedRealtimeMs,
+            network,
         )
         val diagnosticsCollector = DiagnosticsCollector.collect(context)
 

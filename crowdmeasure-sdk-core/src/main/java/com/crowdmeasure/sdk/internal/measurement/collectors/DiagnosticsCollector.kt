@@ -92,7 +92,8 @@ object DiagnosticsCollector {
     }
 
     /**
-     * Returns whether Data Saver is globally active.
+     * Returns whether Data Saver is globally active. True also when this app is on the user's
+     * exemption list (its own background traffic is then not restricted).
      */
     private fun ConnectivityManager.dataSaverEnabled(): Boolean? = when (restrictBackgroundStatus) {
         ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED,

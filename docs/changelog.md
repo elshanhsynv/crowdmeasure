@@ -2,6 +2,14 @@
 
 ## 0.1.0 Unreleased
 
+- The public IP lookup's 5-second limit is now enforced for both requests together; before, a slow lookup could hold the measurement for up to about 40 seconds. Redirects are no longer followed, so a captive portal counts as a failed lookup, and the fallback is now `api.ipify.org` (IPv4, like `ipinfo.io`) so `publicIp` is always IPv4. `ispName` keeps the whole name when the `org` value has no `AS` number. No fields changed.
+- Wi-Fi and cell are now read right after the transport check, with the public IP lookup running alongside them, instead of after the lookup.
+- The network snapshot, the IP lookup and the performance probe now all use the network chosen at measurement start. The HTTP client is bound to it on every host (before, only with an MNO or roaming restriction), so a network switch makes the probe fail instead of measuring another network under the first network's label.
+- `metered` is now `false` on networks Android reports temporarily unmetered (API 30+, e.g. some 5G plans).
+- If the network was not yet validated, `validatedInternet` and `captivePortal` are read again after the Wi-Fi, cell and IP reads.
+- A failure while reading network capabilities, cell info, the public IP or data usage no longer fails the whole measurement.
+- Data usage is read at the start of the network snapshot, before the public IP lookup, so the lookup's and the probe's traffic both fall into the next measurement's delta.
+
 - Wi-Fi SSID and BSSID are now read on Android 12+ through a network callback that may include location info; before, the redacted capability read always failed and the deprecated getter was used instead. No fields changed.
 - Wi-Fi RSSI −127, link speeds −1/0 and empty SSIDs are now stored as null instead of as readings, and `wifi` is null when Wi-Fi dropped before it was read instead of an object of placeholders.
 - Wi-Fi channel width is taken from a cached scan only when it was seen on the connected frequency, and 80+80 MHz is reported as `160` instead of `80`.
