@@ -17,17 +17,31 @@ class PingCollectorTest {
         assertEquals(10L, result.minMs)
         assertEquals(25L, result.maxMs)
         assertEquals(13L, result.jitterMs)
-        assertEquals(40.0, result.packetLossPct, 0.0)
+        assertEquals(40.0, result.packetLossPct!!, 0.0)
     }
 
     @Test
-    fun failedResultReportsTotalPacketLossWithoutSamples() {
-        val result = PingResult.failed(attempts = 5)
+    fun allConnectsFailedReportsTotalLossWithoutSamples() {
+        val result = PingResult.from(emptyList(), failures = 5, attempts = 5)
 
         assertNull(result.avgMs)
         assertNull(result.minMs)
         assertNull(result.maxMs)
         assertNull(result.jitterMs)
-        assertEquals(100.0, result.packetLossPct, 0.0)
+        assertEquals(100.0, result.packetLossPct!!, 0.0)
+    }
+
+    @Test
+    fun lossIsOverAttemptedConnectsOnly() {
+        val result = PingResult.from(listOf(20L), failures = 1, attempts = 2)
+
+        assertEquals(50.0, result.packetLossPct!!, 0.0)
+    }
+
+    @Test
+    fun unavailableHasNoLoss() {
+        // DNS failure or no time left is not packet loss.
+        assertNull(PingResult.UNAVAILABLE.packetLossPct)
+        assertNull(PingResult.UNAVAILABLE.avgMs)
     }
 }

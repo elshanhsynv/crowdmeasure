@@ -4,6 +4,9 @@ import androidx.annotation.WorkerThread
 import com.crowdmeasure.sdk.model.PerformanceInfo
 import com.crowdmeasure.sdk.model.ProtocolType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runInterruptible
 import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.EventListener
@@ -18,6 +21,8 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 import kotlin.math.roundToLong
 
@@ -27,10 +32,16 @@ object PerformanceCollector {
     private const val MAX_SERVER_REGION_LENGTH = 64
 
     /**
-     * Runs [PROBE_ATTEMPTS] sequential lightweight HTTPS probes against [endpointUrl].
+     * Runs [attempts] sequential lightweight HTTPS probes against [endpointUrl], then the
+     * TCP-connect samples of [PingCollector] against the address the probes connected to.
      *
      * This collector measures application-level HTTPS responsiveness, not raw ICMP RTT
      * and not raw IP packet loss.
+     *
+     * The HTTP probes together take at most [timeoutMs]: each call gets what is left of that
+     * budget, and probes that cannot start in time count as failed. The TCP-connect samples have
+     * their own limit (see [PingCollector]). Cancelling the caller cancels the call or socket in
+     * flight instead of waiting for it.
      *
      * A dedicated OkHttp connection pool is used so the first probe is not warmed by
      * previous app requests made through the parent client. Subsequent probes may reuse
@@ -38,24 +49,45 @@ object PerformanceCollector {
      *
      * DNS may still be affected by Android/OS resolver cache.
      */
-    @WorkerThread
-    fun run(
+    suspend fun run(
         okHttp: OkHttpClient,
         endpointUrl: String,
         endpointId: String,
         attempts: Int = 8,
-    ): PerformanceInfo {
+        timeoutMs: Long = 10_000,
+    ): PerformanceInfo = coroutineScope {
         val parsedUrl = endpointUrl.toHttpUrl().also { url ->
             require(url.scheme == "https") {
                 "HTTPS endpoints only. Got: ${url.scheme}"
             }
         }
+        val canceller = BlockingCallCanceller()
+        val work = async {
+            runInterruptible { measure(okHttp, parsedUrl, endpointId, attempts, timeoutMs, canceller) }
+        }
+        try {
+            work.await()
+        } catch (e: CancellationException) {
+            // Blocking socket reads do not react to thread interrupts; cancel them directly.
+            canceller.cancel()
+            throw e
+        }
+    }
 
+    @WorkerThread
+    private fun measure(
+        okHttp: OkHttpClient,
+        parsedUrl: HttpUrl,
+        endpointId: String,
+        attempts: Int,
+        timeoutMs: Long,
+        canceller: BlockingCallCanceller,
+    ): PerformanceInfo {
         /*
          * This dedicated pool prevents EnvironmentCollector or other app requests
          * from warming this measurement run.
          *
-         * The pool is still shared across this run's 8 probes, so probe #1 is the
+         * The pool is still shared across this run's probes, so probe #1 is the
          * connection setup probe and later probes can measure keep-alive behavior.
          */
         val measurementClient = okHttp.newBuilder()
@@ -65,18 +97,24 @@ object PerformanceCollector {
             .retryOnConnectionFailure(false)
             .build()
 
-        val probes = mutableListOf<ProbeResult>()
+        val deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        val outcomes = mutableListOf<ProbeOutcome>()
         var failures = 0
 
         repeat(attempts) {
-            val probe = singleProbe(measurementClient, parsedUrl)
-            if (probe == null) {
-                failures++
+            canceller.checkActive()
+            val remainingNs = deadlineNs - System.nanoTime()
+            val outcome = if (remainingNs > 0) {
+                singleProbe(measurementClient, parsedUrl, remainingNs, canceller)
             } else {
-                probes += probe
+                null
             }
+            canceller.checkActive()
+            if (outcome != null) outcomes += outcome
+            if (outcome?.accepted != true) failures++
         }
 
+        val probes = outcomes.filter { it.accepted }
         val latencySamples = probes.map { it.httpLatencyMs }
         val ttfbSamples = probes.mapNotNull { it.timings.ttfbMs }
 
@@ -93,13 +131,17 @@ object PerformanceCollector {
             ?: ProtocolType.UNKNOWN
 
         val probeFailurePct = (failures.toDouble() / attempts.toDouble()) * 100.0
-        val ping = PingCollector.run(okHttp, parsedUrl)
+
+        // Ping the address the HTTP probes actually used, so both describe the same server.
+        val connectedAddress = outcomes.firstNotNullOfOrNull { it.timings.connectedAddress }
+        val ping = PingCollector.run(okHttp, parsedUrl, connectedAddress, canceller)
 
         return PerformanceInfo(
             endpointId = endpointId,
-            dnsMs = probes.firstNotNullOfOrNull { it.timings.dnsMs },
-            connectMs = probes.firstNotNullOfOrNull { it.timings.connectMs },
-            tlsMs = probes.firstNotNullOfOrNull { it.timings.tlsMs },
+            // Connection setup is a network round trip even when the server then refuses (429/5xx).
+            dnsMs = outcomes.firstNotNullOfOrNull { it.timings.dnsMs },
+            connectMs = outcomes.firstNotNullOfOrNull { it.timings.connectMs },
+            tlsMs = outcomes.firstNotNullOfOrNull { it.timings.tlsMs },
             ttfbAvgMs = ttfbSamples
                 .takeIf { it.isNotEmpty() }
                 ?.average()
@@ -122,33 +164,48 @@ object PerformanceCollector {
             probesFailed = failures,
             stallsCount = stalls.takeIf { latencySamples.isNotEmpty() },
             maxStallMs = maxStallMs,
-            httpStatus = firstSuccessfulProbe?.httpStatus,
+            // Rejected answers (429, 5xx) are reported here too, so a rate limit stays visible.
+            httpStatus = outcomes.firstOrNull()?.httpStatus,
             serverRegion = firstSuccessfulProbe?.serverRegion,
             firstResponseBodyStarted = firstSuccessfulProbe?.responseBodyStarted,
             protocol = protocol,
         )
     }
 
-    private data class ProbeResult(
+    /**
+     * Whether a completed HTTP answer counts as a successful probe. Rate limiting (429) and
+     * server or gateway errors (5xx) measure the server's refusal, not the network, so they
+     * count as failed probes. Other statuses, including redirects, 403 and 416, are valid
+     * network round trips.
+     */
+    internal fun isAcceptedStatus(code: Int): Boolean = code != 429 && code !in 500..599
+
+    private data class ProbeOutcome(
+        val accepted: Boolean,
         val httpLatencyMs: Long,
-        val httpStatus: Int?,
+        val httpStatus: Int,
         val serverRegion: String?,
         val protocol: ProtocolType,
         val responseBodyStarted: Boolean,
         val timings: CallTimings,
     )
 
-    private data class CallTimings(
-        var dnsMs: Long? = null,
-        var connectMs: Long? = null,
-        var tlsMs: Long? = null,
-        var ttfbMs: Long? = null,
-    )
+    /** Written from OkHttp's connect threads (fast fallback), read after the call. */
+    private class CallTimings {
+        @Volatile var dnsMs: Long? = null
+        @Volatile var connectMs: Long? = null
+        @Volatile var tlsMs: Long? = null
+        @Volatile var ttfbMs: Long? = null
+        @Volatile var connectedAddress: InetSocketAddress? = null
+    }
 
+    /** Null when the call failed before a complete HTTP answer. */
     private fun singleProbe(
         baseClient: OkHttpClient,
         url: HttpUrl,
-    ): ProbeResult? {
+        timeoutNs: Long,
+        canceller: BlockingCallCanceller,
+    ): ProbeOutcome? {
         val timings = CallTimings()
 
         /*
@@ -165,12 +222,21 @@ object PerformanceCollector {
             .header("Cache-Control", "no-store")
             .header("Pragma", "no-cache")
             .header("Accept-Encoding", "identity")
+            // One byte is enough to time the first body byte. Servers that honour this send
+            // 206 with a single byte, so the probe does not download the whole page and the
+            // connection stays reusable; servers that ignore it answer as before.
+            .header("Range", "bytes=0-0")
             .build()
+
+        val call = client.newCall(request)
+        // Bounds the whole call (DNS, connect, TLS, first byte) by what is left of the budget.
+        call.timeout().timeout(timeoutNs, TimeUnit.NANOSECONDS)
+        canceller.track(call)
 
         val startNs = System.nanoTime()
 
         return try {
-            client.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 val bodyStarted = response.body.source().request(1)
 
                 val httpLatencyMs = elapsedMs(startNs) ?: 0L
@@ -181,7 +247,8 @@ object PerformanceCollector {
                     else -> ProtocolType.UNKNOWN
                 }
 
-                ProbeResult(
+                ProbeOutcome(
+                    accepted = isAcceptedStatus(response.code),
                     httpLatencyMs = httpLatencyMs,
                     httpStatus = response.code,
                     serverRegion = extractServerRegion(response.headers),
@@ -195,20 +262,25 @@ object PerformanceCollector {
         } catch (e: RuntimeException) {
             if (e is CancellationException) throw e
             null
+        } finally {
+            canceller.untrack(call)
         }
     }
 
     // -------------------------------------------------------------------------
     // EventListener
     //
-    // One TimingEventListener instance is used per HTTP call.
+    // One TimingEventListener instance is used per HTTP call. OkHttp 5 races TCP
+    // connects to several addresses on separate threads (fast fallback), so per-address
+    // start times are kept and fields are volatile.
     //
     // dnsMs:
     //   DNS lookup duration, if DNS was performed.
     //
     // connectMs:
-    //   OkHttp connection establishment duration. This should not be overclaimed
-    //   as pure TCP time.
+    //   TCP connection establishment of the attempt that won: its connectStart until
+    //   the TLS handshake starts (or connectEnd without TLS). OkHttp's connectEnd fires
+    //   after TLS, so connectStart..connectEnd would include the handshake.
     //
     // tlsMs:
     //   TLS handshake duration, if a TLS handshake was performed.
@@ -221,10 +293,10 @@ object PerformanceCollector {
         private val timings: CallTimings,
     ) : EventListener() {
 
-        private var dnsStartNs = 0L
-        private var connectStartNs = 0L
-        private var tlsStartNs = 0L
-        private var requestHeadersEndNs = 0L
+        @Volatile private var dnsStartNs = 0L
+        private val connectStartNs = ConcurrentHashMap<InetSocketAddress, Long>()
+        @Volatile private var tlsStartNs = 0L
+        @Volatile private var requestHeadersEndNs = 0L
 
         override fun dnsStart(call: Call, domainName: String) {
             dnsStartNs = System.nanoTime()
@@ -243,16 +315,7 @@ object PerformanceCollector {
             inetSocketAddress: InetSocketAddress,
             proxy: Proxy,
         ) {
-            connectStartNs = System.nanoTime()
-        }
-
-        override fun connectEnd(
-            call: Call,
-            inetSocketAddress: InetSocketAddress,
-            proxy: Proxy,
-            protocol: Protocol?,
-        ) {
-            timings.connectMs = elapsedMs(connectStartNs)
+            connectStartNs[inetSocketAddress] = System.nanoTime()
         }
 
         override fun secureConnectStart(call: Call) {
@@ -261,6 +324,20 @@ object PerformanceCollector {
 
         override fun secureConnectEnd(call: Call, handshake: Handshake?) {
             timings.tlsMs = elapsedMs(tlsStartNs)
+        }
+
+        override fun connectEnd(
+            call: Call,
+            inetSocketAddress: InetSocketAddress,
+            proxy: Proxy,
+            protocol: Protocol?,
+        ) {
+            timings.connectMs = tcpConnectMs(
+                startNs = connectStartNs[inetSocketAddress] ?: 0L,
+                tlsStartNs = tlsStartNs,
+                endNs = System.nanoTime(),
+            )
+            timings.connectedAddress = inetSocketAddress
         }
 
         override fun requestHeadersEnd(call: Call, request: Request) {
@@ -272,6 +349,16 @@ object PerformanceCollector {
                 timings.ttfbMs = elapsedMs(requestHeadersEndNs)
             }
         }
+    }
+
+    /**
+     * TCP connect time of one attempt: from [startNs] to the TLS start when a handshake followed
+     * that attempt's start, else to [endNs]. Null without a start time.
+     */
+    internal fun tcpConnectMs(startNs: Long, tlsStartNs: Long, endNs: Long): Long? {
+        if (startNs <= 0L) return null
+        val tcpEndNs = if (tlsStartNs >= startNs) tlsStartNs else endNs
+        return TimeUnit.NANOSECONDS.toMillis(tcpEndNs - startNs).coerceAtLeast(0L)
     }
 
     /** Header values are server-controlled; keep only a short label. */
