@@ -14,12 +14,14 @@ enum class ProtocolType { HTTP1_1, HTTP2, UNKNOWN }
 
 @Serializable
 enum class WifiStandard {
+    // Without an OS-reported standard (API 29, or the OS says unknown) the value is a lower
+    // bound proven by band and channel width; otherwise UNKNOWN. 802.11a/b/g is UNKNOWN.
     UNKNOWN,
-    WIFI_4,   // 802.11n
-    WIFI_5,   // 802.11ac
-    WIFI_6,   // 802.11ax
-    WIFI_6E,  // Wi-Fi 6 / 7 on 6 GHz (conservative lower-bound without getWifiStandard())
-    WIFI_7,   // 802.11be (only set when getWifiStandard() confirms it, API 30+)
+    WIFI_4,   // 802.11n (or a 40 MHz channel without an OS-reported standard)
+    WIFI_5,   // 802.11ac (or an 80/160 MHz channel without an OS-reported standard)
+    WIFI_6,   // 802.11ax on 2.4/5 GHz
+    WIFI_6E,  // 802.11ax on 6 GHz (or any 6 GHz link without an OS-reported standard)
+    WIFI_7,   // 802.11be (OS-reported, or a 320 MHz channel, which only Wi-Fi 7 has)
 }
 
 /**

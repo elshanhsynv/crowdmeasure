@@ -2,6 +2,12 @@
 
 ## 0.1.0 Unreleased
 
+- Wi-Fi SSID and BSSID are now read on Android 12+ through a network callback that may include location info; before, the redacted capability read always failed and the deprecated getter was used instead. No fields changed.
+- Wi-Fi RSSI −127, link speeds −1/0 and empty SSIDs are now stored as null instead of as readings, and `wifi` is null when Wi-Fi dropped before it was read instead of an object of placeholders.
+- Wi-Fi channel width is taken from a cached scan only when it was seen on the connected frequency, and 80+80 MHz is reported as `160` instead of `80`.
+- `WifiStandard` without an OS-reported standard is now only a lower bound proven by band and width (else `UNKNOWN`); the OS's 802.11a/b/g answer is `UNKNOWN` instead of being guessed as `WIFI_4`/`WIFI_5`.
+- A failure while reading Wi-Fi no longer fails the whole measurement.
+
 - Cell readings are refreshed from the modem when the cached serving cell is over a minute old, even if a neighbour is fresh, and neighbours over a minute old are no longer reported next to a fresh serving cell.
 - Neighbours are ranked by Android's per-technology 0–4 level before dBm, so 2G/3G RSSI no longer outranks stronger LTE/NR cells.
 - Cell snapshots now fill `subscriptionId` when the cells surely belong to the measured SIM.
