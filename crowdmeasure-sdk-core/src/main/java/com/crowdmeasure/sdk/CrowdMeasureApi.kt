@@ -175,6 +175,10 @@ sealed interface UploadNetworkResult<out T> {
     data class NotEligible(val eligibility: DefaultDataMnoEligibility) : UploadNetworkResult<Nothing>
 }
 
+/**
+ * One cellular snapshot. On dual SIM it describes the SIM carrying mobile data, except during a
+ * call on Android 12 or later, when it describes the SIM in the call.
+ */
 fun interface CellularSnapshotClient {
     suspend fun collect(): CellInfo
 }

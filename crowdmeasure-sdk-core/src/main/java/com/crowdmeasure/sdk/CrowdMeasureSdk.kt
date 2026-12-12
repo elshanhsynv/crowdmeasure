@@ -87,7 +87,11 @@ class CrowdMeasureSdk private constructor(
                     // Offsets in the snapshot are relative to the start of this sample.
                     val start = android.os.SystemClock.elapsedRealtime()
                     withContext(Dispatchers.IO) {
-                        TelephonyCollector.collect(appContext, measurementStartElapsedRealtimeMs = start)
+                        TelephonyCollector.collect(
+                            appContext,
+                            measurementStartElapsedRealtimeMs = start,
+                            preferSimInCall = true,
+                        )
                     }
                 },
                 location = {

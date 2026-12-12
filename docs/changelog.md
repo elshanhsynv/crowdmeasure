@@ -2,6 +2,13 @@
 
 ## 0.1.0 Unreleased
 
+- Cell readings are refreshed from the modem when the cached serving cell is over a minute old, even if a neighbour is fresh, and neighbours over a minute old are no longer reported next to a fresh serving cell.
+- Neighbours are ranked by Android's per-technology 0–4 level before dBm, so 2G/3G RSSI no longer outranks stronger LTE/NR cells.
+- Cell snapshots now fill `subscriptionId` when the cells surely belong to the measured SIM.
+- During a call on Android 12+, call samples measure the SIM in the call instead of the data SIM.
+- `CarrierInfo.mcc`/`mnc` are now null when the SIM is not registered, instead of falling back to the SIM's home network.
+- Without READ_PHONE_STATE, `nrState` is derived from the registered cells instead of always being `none`.
+- `nrState` now reports 5G NSA from Android's status-bar network label (`TelephonyDisplayInfo`, API 30+), which no caller supplied before; previously NSA was seen only when a device listed the NR cell as registered. No fields changed.
 - Measurement and call export files are now deleted one hour after they are created, on the next export, retention pruning, or call start, instead of staying in the cache until `deleteAll`.
 - `CrowdMeasureConfig.defaultEndpointUrl` is now required and `CrowdMeasureSdk.create` no longer has a default config, so every host chooses its own probe server instead of sending probe traffic to a built-in one.
 - Call sampling no longer falls back to in-process sampling when Android refuses the location foreground service; the call is skipped and the foreground-service failure is reported as the last missed start.
