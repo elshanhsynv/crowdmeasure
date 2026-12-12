@@ -43,8 +43,9 @@ internal class MeasurementRunner(
                     "Network requests skipped (IP lookup, performance probe): ${eligibility.state}.",
                 )
             }
-            val probeNetwork = if (networkEligibility.isRestricted()) activeNetwork.network else null
-            val http = OkHttpClientProvider().create(probeNetwork)
+            // Bound to the network chosen above, so the IP lookup and the probe never silently
+            // move to another network, and the network snapshot describes the one they used.
+            val http = OkHttpClientProvider().create(activeNetwork.network)
 
             logger.debug("Measurement phase started: device.")
             val device = DeviceInfoCollector.collect(versionName = hostVersionName(), context)
@@ -60,6 +61,7 @@ internal class MeasurementRunner(
                 config,
                 networkRequestsAllowed,
                 startElapsedRealtimeMs,
+                activeNetwork.network,
             )
             logger.info(
                 "Environment snapshot collected: transport=${environment.network.transport}, " +
