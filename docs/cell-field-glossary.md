@@ -18,7 +18,9 @@ Plain-English reference for every field in the telephony measurement models.
 | `voiceNetworkType` | Technology used for voice calls |
 | `roaming` | `true` if the device is using a foreign/partner network outside the home carrier's coverage |
 | `serving` | Full snapshot of the cell tower currently handling this device's connection |
+| `secondaryServing` | Cells serving together with `serving`: the NR leg of 5G NSA and LTE carrier-aggregation secondary cells. Empty when the device reports none |
 | `neighbors` | Other visible (non-serving) towers. Useful for coverage mapping and handover analysis |
+| `displayOverrideNetworkType` | What the status bar shows (Android `TelephonyDisplayInfo`, API 30+): `NONE`, `LTE_CA`, `LTE_ADVANCED_PRO`, `NR_NSA`, `NR_NSA_MMWAVE` or `NR_ADVANCED`. Null on Android 10 or when unavailable |
 
 ---
 
@@ -45,7 +47,7 @@ Plain-English reference for every field in the telephony measurement models.
 | Value | What it means |
 |---|---|
 | `NONE` | No 5G active. Device is on LTE or older technology |
-| `NSA` | **Non-Standalone** — 5G NR secondary cell helps an LTE connection carry data. LTE still handles signaling and control. The most common "5G" deployment in 2023–2024 |
+| `NSA` | **Non-Standalone** — 5G NR secondary cell helps an LTE connection carry data. LTE still handles signaling and control. The most common "5G" deployment in 2023–2024. Detected from the status-bar override (`displayOverrideNetworkType` `NR_NSA`, `NR_NSA_MMWAVE` or `NR_ADVANCED`) or a registered NR cell while data is on LTE; the NR leg, when reported, is in `secondaryServing` |
 | `SA` | **Standalone** — True 5G. NR handles both control signaling and data without needing LTE as an anchor |
 
 ---
@@ -63,6 +65,7 @@ Plain-English reference for every field in the telephony measurement models.
 | `level` | Android's 0..4 quality category (0 = none/unknown) |
 | `subscriptionId` | Which subscription this cell was observed on |
 | `isRegistered` | Whether the device is actively registered/attached to this cell |
+| `connectionStatus` | `PRIMARY_SERVING`, `SECONDARY_SERVING` or `NONE` as the modem reports it; null when unknown |
 
 ---
 
