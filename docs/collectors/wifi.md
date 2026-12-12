@@ -1,10 +1,13 @@
 # Wi-Fi Collector
 
-Adds Wi-Fi details when the active connection is Wi-Fi.
+Adds Wi-Fi link details when the active connection is Wi-Fi.
 
-It can include SSID/BSSID availability, link speed, RSSI, frequency, and other Android Wi-Fi fields depending on OS version, permissions, and device behavior.
+Fields: raw BSSID (in `bssidHash`, not hashed despite the name), SSID, Wi-Fi standard, frequency, channel width, RSSI, link speed, and transmit/receive link speeds. See [measurement schema](../api-reference/measurement-schema.md#environmentnetworkwifi) for the exact meaning of each.
 
-Android may hide or redact Wi-Fi fields without location permission or location services.
+- On Android 12+ the details come from a network callback that is allowed to see SSID and BSSID; earlier versions use `WifiManager.getConnectionInfo()`.
+- SSID and BSSID need fine location and location turned on; otherwise they are null. Channel width also needs fine location and a cached scan of the connected AP on the same frequency.
+- Android's placeholder values (`<unknown ssid>`, `02:00:00:00:00:00`, RSSI −127, link speed −1) are stored as null, never as readings.
+- `wifi` is null when Wi-Fi dropped between the transport check and the read, or when reading it failed; a Wi-Fi failure never fails the measurement.
 
 Successful sample:
 

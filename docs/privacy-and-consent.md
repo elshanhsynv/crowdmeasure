@@ -12,6 +12,8 @@ Hosts that need consent before collection must therefore call `disable()` (or `s
 
 Public IP collection stores, exports, and uploads the raw public IP under the legacy serialized `publicIp` field name when `PublicIpPolicy.RAW` is enabled. Hosts that do not want public IP collection should set `publicIpPolicy = PublicIpPolicy.DISABLED` or `collectors.publicIpEnabled = false`. ISP and ASN metadata remain available when the lookup succeeds.
 
+When the active network is Wi-Fi and fine location is granted, measurements store, export, and upload the network name (`ssid`) and the raw access-point MAC address (`bssidHash`, not hashed despite its name). Both can locate the user. Hosts that do not want them should set `collectors.wifiEnabled = false`.
+
 Consent UI, consent records, permission explanations, runtime permission requests, privacy-policy presentation, and deciding when uploads may be enabled are host-app responsibilities.
 
 Call sampling collects cellular and best-effort location snapshots during cellular and generic VoIP calls. Hosts must disclose it. Both call features default to enabled; disable them until the user has consented. The SDK does not inspect call audio or include WhatsApp notification-listener detection.
