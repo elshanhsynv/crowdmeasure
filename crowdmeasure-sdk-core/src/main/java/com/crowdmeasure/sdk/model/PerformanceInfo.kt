@@ -15,10 +15,9 @@ data class PerformanceInfo(
     val dnsMs: Long? = null,
 
     /**
-     * Connection establishment duration for the first observed new connection.
-     *
-     * This is intentionally named connectMs rather than tcpMs because OkHttp's
-     * connection phase should not be overclaimed as pure TCP socket time.
+     * TCP connect duration for the first observed new connection, from the winning
+     * attempt's start to the start of the TLS handshake (the handshake is in [tlsMs]).
+     * Through a proxy this is the connect to the proxy.
      */
     val connectMs: Long? = null,
 
@@ -84,12 +83,15 @@ data class PerformanceInfo(
     val pingJitterMs: Long? = null,
 
     /**
-     * Percentage of TCP connect attempts that failed.
+     * Percentage of attempted TCP connects that failed. Not packet loss: a lost SYN is
+     * retransmitted and shows as a slower sample. Null when no connect was attempted.
      */
     val pingPacketLossPct: Double? = null,
 
     /**
-     * Percentage of probes that failed at the application/HTTP client level.
+     * Percentage of probes that failed at the application/HTTP client level: the call
+     * failed or timed out, did not start within the probe's time limit, or the server
+     * answered 429 or 5xx.
      *
      * This is not raw network packet loss.
      */
@@ -103,9 +105,8 @@ data class PerformanceInfo(
     val maxStallMs: Long? = null,
 
     /**
-     * First HTTP status observed from a completed HTTP response.
-     *
-     * Non-2xx statuses are still valid transport-level responses.
+     * First HTTP status observed from a completed HTTP response, including 429/5xx
+     * answers that count as failed probes. Usually 206, as probes request one byte.
      */
     val httpStatus: Int? = null,
 
