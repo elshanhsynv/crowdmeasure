@@ -18,12 +18,6 @@ data class CellInfo(
     val nrState: NrState,
     val serving: CellRadioSnapshot?,
     val neighbors: List<CellRadioSnapshot> = emptyList(),
-    // Cells serving together with [serving]: the 5G NSA NR leg and carrier-aggregation
-    // secondary cells. Empty when none are reported, not proof that none exist.
-    val secondaryServing: List<CellRadioSnapshot> = emptyList(),
-    // TelephonyDisplayInfo override (what the status bar shows): NONE, LTE_CA,
-    // LTE_ADVANCED_PRO, NR_NSA, NR_NSA_MMWAVE or NR_ADVANCED. Null when unavailable (API 29).
-    val displayOverrideNetworkType: String? = null,
 )
 
 @Serializable
@@ -60,8 +54,6 @@ data class CellRadioSnapshot(
     val level: Int? = null,
     val subscriptionId: Int? = null,
     val isRegistered: Boolean? = null,
-    // CellInfo.getCellConnectionStatus: PRIMARY_SERVING, SECONDARY_SERVING or NONE; null if unknown.
-    val connectionStatus: String? = null,
 )
 
 @Serializable

@@ -115,60 +115,6 @@ internal object TelephonyCollectorLogic {
         return best(compatible)
     }
 
-    const val MAX_SECONDARY_SERVING = 8
-
-    /**
-     * Cells serving alongside the primary at [servingIndex]: the NR leg of 5G NSA and
-     * carrier-aggregation secondary cells. A cell qualifies if the modem marks it secondary
-     * serving, or if it is registered (devices often report the NSA NR leg as registered with no
-     * connection status). A second primary serving cell belongs to another modem and never
-     * qualifies. With [requireSecondaryStatus] (a dual-SIM list mixing both modems' cells), a
-     * registered cell may be the other SIM's, so only cells marked secondary serving qualify.
-     * When the primary is fresh, stale candidates are skipped so an old reading is not reported
-     * as serving next to it. Empty when there is no primary.
-     */
-    fun selectSecondaryServingIndexes(
-        candidates: List<CellSelectionCandidate>,
-        servingIndex: Int?,
-        requireSecondaryStatus: Boolean,
-    ): List<Int> {
-        val serving = servingIndex?.let(candidates::getOrNull) ?: return emptyList()
-        val servingFresh = serving.ageMs <= MAX_CELL_AGE_MS
-        return candidates.withIndex()
-            .filter { (index, cell) ->
-                val secondary = cell.connectionStatus == AndroidCellInfo.CONNECTION_SECONDARY_SERVING
-                index != servingIndex &&
-                    cell.connectionStatus != AndroidCellInfo.CONNECTION_PRIMARY_SERVING &&
-                    (secondary || (!requireSecondaryStatus && cell.registered)) &&
-                    (!servingFresh || cell.ageMs <= MAX_CELL_AGE_MS)
-            }
-            .sortedWith(
-                compareByDescending<IndexedValue<CellSelectionCandidate>> {
-                    connectionStatusRank(it.value.connectionStatus)
-                }.thenBy { it.index }
-            )
-            .take(MAX_SECONDARY_SERVING)
-            .map { it.index }
-    }
-
-    fun connectionStatusName(connectionStatus: Int): String? = when (connectionStatus) {
-        AndroidCellInfo.CONNECTION_PRIMARY_SERVING -> "PRIMARY_SERVING"
-        AndroidCellInfo.CONNECTION_SECONDARY_SERVING -> "SECONDARY_SERVING"
-        AndroidCellInfo.CONNECTION_NONE -> "NONE"
-        else -> null
-    }
-
-    @Suppress("DEPRECATION")
-    fun overrideNetworkTypeName(overrideNetworkType: Int): String? = when (overrideNetworkType) {
-        TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE -> "NONE"
-        TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA -> "LTE_CA"
-        TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO -> "LTE_ADVANCED_PRO"
-        TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA -> "NR_NSA"
-        TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE -> "NR_NSA_MMWAVE"
-        TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED -> "NR_ADVANCED"
-        else -> null
-    }
-
     /**
      * Drops cells that belong to another operator than [operator] (the measured SIM's registered
      * MCC+MNC). Needed on dual SIM, where the platform can return both SIMs' cells together.
@@ -307,8 +253,6 @@ object TelephonyCollector {
             dataNetworkType = dataType?.let(::networkTypeName),
             voiceNetworkType = voiceType?.let(::networkTypeName),
             roaming = safe { targetTm.isNetworkRoaming },
-            displayOverrideNetworkType = displayInfo.overrideNetworkTypeOrNull()
-                ?.let(TelephonyCollectorLogic::overrideNetworkTypeName),
             rat = coarseRat,
             nrState = coarseNrState,
             serving = null,
@@ -361,26 +305,16 @@ object TelephonyCollector {
             }
         }
         val supportedInfos = parsedCells.map { it.first }
-        val candidates = supportedInfos.map { it.selectionCandidate() }
-        val servingIndex = TelephonyCollectorLogic.selectServingIndex(nrState, candidates)
-        val parsedServing = servingIndex?.let { parsedCells[it].second }
-        // The 5G NSA NR leg and carrier-aggregation secondary cells. When a dual-SIM list comes
-        // from the cache it holds both modems' cells, so only cells the modem marks as
-        // secondary serving are trusted there.
-        val secondaryIndexes = TelephonyCollectorLogic.selectSecondaryServingIndexes(
-            candidates = candidates,
-            servingIndex = servingIndex,
-            requireSecondaryStatus = collectedSimCarriers.size > 1 && fresh == null,
-        )
-        val secondaryInfos = secondaryIndexes.map { supportedInfos[it] }
-        val neighbors = selectTopNeighbors(supportedInfos, exclude = secondaryInfos)
-            .mapNotNull { info -> parsedCells.firstOrNull { it.first === info }?.second?.snapshot }
+        val candidate = selectServingCell(supportedInfos, nrState)
+        val parsedServing = parsedCells.firstOrNull { it.first === candidate }?.second
+        val neighbors = selectTopNeighbors(supportedInfos).mapNotNull { info ->
+            parsedCells.firstOrNull { it.first === info }?.second?.snapshot
+        }
 
         return base.copy(
             rat = parsedServing?.rat ?: coarseRat,
             nrState = nrState,
             serving = parsedServing?.snapshot,
-            secondaryServing = secondaryIndexes.map { parsedCells[it].second.snapshot },
             neighbors = neighbors,
         )
     }
@@ -418,10 +352,10 @@ object TelephonyCollector {
     private const val DISPLAY_INFO_TIMEOUT_MS = 500L
 
     /**
-     * What the status bar shows for [tm]'s subscription (5G NSA, 5G+, LTE-CA). Android has no
-     * getter for it: a listener receives the current value right after it is registered, so this
-     * registers one, takes that first value and unregisters. Null on API 29, without
-     * READ_PHONE_STATE on API 30 (needed there to listen), on failure or on timeout.
+     * What the status bar shows for [tm]'s subscription (5G NSA, 5G+, LTE-CA), used to derive
+     * [NrState]. Android has no getter for it: a listener receives the current value right after
+     * it is registered, so this registers one, takes that first value and unregisters. Null on
+     * API 29, without READ_PHONE_STATE on API 30 (needed there to listen), on failure or timeout.
      */
     private fun currentDisplayInfo(tm: TelephonyManager, phoneGranted: Boolean): TelephonyDisplayInfo? =
         when {
@@ -640,12 +574,11 @@ object TelephonyCollector {
 
     private fun selectTopNeighbors(
         infos: List<AndroidCellInfo>,
-        exclude: List<AndroidCellInfo>,
     ): List<AndroidCellInfo> {
         return infos
             .withIndex()
             .asSequence()
-            .filter { indexed -> !indexed.value.isRegistered && exclude.none { it === indexed.value } }
+            .filter { !it.value.isRegistered }
             .mapNotNull { indexed ->
                 val info = indexed.value
                 val dbm = info.neighborSignalDbm() ?: return@mapNotNull null
@@ -738,13 +671,22 @@ object TelephonyCollector {
     private fun TelephonyDisplayInfo?.overrideNetworkTypeOrNull(): Int? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) this?.overrideNetworkType else null
 
-    private fun AndroidCellInfo.selectionCandidate() = CellSelectionCandidate(
-        rat = telephonyRat(),
-        registered = isRegistered,
-        connectionStatus = cellConnectionStatus,
-        ageMs = ageMs(),
-        signalDbm = signalDbm(),
-    )
+    private fun selectServingCell(
+        infos: List<AndroidCellInfo>,
+        nrState: NrState,
+    ): AndroidCellInfo? {
+        val candidates = infos.map { info ->
+            CellSelectionCandidate(
+                rat = info.telephonyRat(),
+                registered = info.isRegistered,
+                connectionStatus = info.cellConnectionStatus,
+                ageMs = info.ageMs(),
+                signalDbm = info.signalDbm(),
+            )
+        }
+        val index = TelephonyCollectorLogic.selectServingIndex(nrState, candidates)
+        return index?.let(infos::getOrNull)
+    }
 
     private fun AndroidCellInfo.telephonyRat(): TelephonyRat =
         when (this) {
@@ -877,7 +819,6 @@ object TelephonyCollector {
                 level = signal.level.takeIf { it in 0..4 },
                 subscriptionId = null,
                 isRegistered = ci.isRegistered,
-                connectionStatus = TelephonyCollectorLogic.connectionStatusName(ci.cellConnectionStatus),
             ),
             rat = rat,
         )

@@ -2,8 +2,7 @@
 
 ## 0.1.0 Unreleased
 
-- Cell snapshots now detect 5G NSA from Android's status-bar network label (`TelephonyDisplayInfo`, API 30+), which no caller supplied before, and store it as `CellInfo.displayOverrideNetworkType`.
-- Cells serving alongside the primary (the 5G NSA NR leg and carrier-aggregation secondary cells) are now kept in `CellInfo.secondaryServing` instead of being dropped, and every snapshot records the modem's `connectionStatus`.
+- `nrState` now reports 5G NSA from Android's status-bar network label (`TelephonyDisplayInfo`, API 30+), which no caller supplied before; previously NSA was seen only when a device listed the NR cell as registered. No fields changed.
 - Measurement and call export files are now deleted one hour after they are created, on the next export, retention pruning, or call start, instead of staying in the cache until `deleteAll`.
 - `CrowdMeasureConfig.defaultEndpointUrl` is now required and `CrowdMeasureSdk.create` no longer has a default config, so every host chooses its own probe server instead of sending probe traffic to a built-in one.
 - Call sampling no longer falls back to in-process sampling when Android refuses the location foreground service; the call is skipped and the foreground-service failure is reported as the last missed start.
