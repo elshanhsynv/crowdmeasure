@@ -77,6 +77,7 @@ internal class MeasurementRunner(
                     settings.endpointUrl,
                     settings.endpointUrl,
                     config.performanceProbe.attempts,
+                    config.performanceProbe.timeoutMs,
                 ).also {
                     logger.info(
                         "Performance probe finished: endpoint=${it.endpointId}, " +

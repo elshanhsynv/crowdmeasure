@@ -15,7 +15,7 @@ These are the SDK defaults used when a host does not pass a custom config.
 | `requiredDefaultDataMnoId` | `null` (unrestricted) |
 | `requireNotRoaming` | `false` |
 | `performanceProbe.attempts` | `8` |
-| `performanceProbe.timeoutMs` | `10000` |
+| `performanceProbe.timeoutMs` | `10000` (limit for all HTTP probes together; probes that cannot start in time count as failed. The TCP-connect samples after them have their own 8-second limit.) |
 
 Collector toggles default to enabled: location, Wi-Fi, cellular, public IP, and performance.
 

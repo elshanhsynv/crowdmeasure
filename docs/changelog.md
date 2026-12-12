@@ -2,6 +2,12 @@
 
 ## 0.1.0 Unreleased
 
+- The performance probe now honours `performanceProbe.timeoutMs` (before, it was ignored): the HTTP probes together take at most that long, and probes that cannot start in time count as failed. The TCP-connect samples have their own 8-second limit (3 s per connect, before 5 s each). Cancelling a measurement now stops the call or connect in flight instead of letting it run for up to about 3 minutes. No fields changed.
+- `connectMs` is now the TCP connect only, ending where the TLS handshake starts; before, it included the handshake (OkHttp reports the connection as finished after TLS) and could start from the wrong attempt when OkHttp raced IPv4 and IPv6. Values are lower than before by about `tlsMs`.
+- Probes now send `Range: bytes=0-0`, so servers that support ranges send one byte (`206`) instead of the whole page. This cuts the probe's data use and keeps the connection reusable between probes, so `httpLatency*` and `jitterMs` on such servers are lower and steadier than before.
+- HTTP answers `429` and `5xx` now count as failed probes and are left out of the latency figures; `httpStatus` is the first status received, including such answers. DNS, connect and TLS times are kept from those answers too.
+- The TCP-connect samples now go to the address the HTTP probes connected to, so both describe the same server. When DNS fails, the `ping*` values are null instead of `pingPacketLossPct` 100, and the loss percentage counts only attempted connects.
+
 - The public IP lookup's 5-second limit is now enforced for both requests together; before, a slow lookup could hold the measurement for up to about 40 seconds. Redirects are no longer followed, so a captive portal counts as a failed lookup, and the fallback is now `api.ipify.org` (IPv4, like `ipinfo.io`) so `publicIp` is always IPv4. `ispName` keeps the whole name when the `org` value has no `AS` number. No fields changed.
 - Wi-Fi and cell are now read right after the transport check, with the public IP lookup running alongside them, instead of after the lookup.
 - The network snapshot, the IP lookup and the performance probe now all use the network chosen at measurement start. The HTTP client is bound to it on every host (before, only with an MNO or roaming restriction), so a network switch makes the probe fail instead of measuring another network under the first network's label.

@@ -249,25 +249,25 @@ All fields are nullable and default to null.
 |---|---|---|---|---|
 | `endpointId` | string | no | | Endpoint URL probed, e.g. `https://www.bakcell.com/` |
 | `dnsMs` | int64 | **yes** | | First DNS lookup in the run |
-| `connectMs` | int64 | **yes** | | First new connection |
+| `connectMs` | int64 | **yes** | | TCP connect of the first new connection, up to the TLS start (TLS is in `tlsMs`) |
 | `tlsMs` | int64 | **yes** | | First TLS handshake |
-| `ttfbAvgMs` | int64 | **yes** | | Average time to first byte |
+| `ttfbAvgMs` | int64 | **yes** | | Average time from request sent to response headers; on a dynamic page mostly server time |
 | `ttfbP95Ms` | int64 | **yes** | | 95th percentile TTFB |
-| `httpLatencyAvgMs` | int64 | **yes** | | Average time to first body byte |
-| `httpLatencyP95Ms` | int64 | **yes** | | |
-| `jitterMs` | int64 | **yes** | | Average change between consecutive HTTP samples |
-| `pingAvgMs` | int64 | **yes** | | TCP connect round trip |
+| `httpLatencyAvgMs` | int64 | **yes** | | Average time from request start to first body byte; a probe on a new connection includes DNS, TCP and TLS |
+| `httpLatencyP95Ms` | int64 | **yes** | | With fewer than 20 successful probes this is the slowest one, usually the first (new connection) |
+| `jitterMs` | int64 | **yes** | | Mean absolute difference between consecutive successful HTTP samples, including the first (new connection) |
+| `pingAvgMs` | int64 | **yes** | | TCP connect round trip to the address the HTTP probes used |
 | `pingMinMs` | int64 | **yes** | | |
 | `pingMaxMs` | int64 | **yes** | | |
 | `pingJitterMs` | int64 | **yes** | | |
-| `pingPacketLossPct` | double | **yes** | | Percentage of failed TCP connects |
-| `probeFailurePct` | double | **yes** | | Percentage of failed HTTP probes |
+| `pingPacketLossPct` | double | **yes** | | Percentage of attempted TCP connects that failed; not packet loss. Null when no connect was attempted (e.g. DNS failed) |
+| `probeFailurePct` | double | **yes** | | Percentage of HTTP probes that failed, timed out, did not start within `timeoutMs`, or got 429 or 5xx |
 | `probesAttempted` | int32 | no | `0` | |
 | `probesSucceeded` | int32 | no | `0` | |
 | `probesFailed` | int32 | no | `0` | |
 | `stallsCount` | int32 | **yes** | | |
 | `maxStallMs` | int64 | **yes** | | |
-| `httpStatus` | int32 | **yes** | | First HTTP status; non-2xx is still valid |
+| `httpStatus` | int32 | **yes** | | First HTTP status received, including 429/5xx answers that count as failed probes. Usually `206` (the probe asks for one byte) or `200` |
 | `serverRegion` | string | **yes** | | CDN edge code from a known header; otherwise the `Server` header value |
 | `firstResponseBodyStarted` | bool | **yes** | | |
 | `protocol` | enum `ProtocolType` | no | `UNKNOWN` | `HTTP1_1`, `HTTP2`, `UNKNOWN` |
