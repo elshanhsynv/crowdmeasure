@@ -6,6 +6,8 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.WorkerThread
 import com.crowdmeasure.sdk.model.EnvironmentInfo
 import com.crowdmeasure.sdk.CrowdMeasureConfig
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import okhttp3.OkHttpClient
 
 object EnvironmentCollector {
@@ -18,10 +20,14 @@ object EnvironmentCollector {
         config: CrowdMeasureConfig,
         allowNetworkRequests: Boolean = true,
         measurementStartElapsedRealtimeMs: Long? = null,
-    ): EnvironmentInfo {
-        val location = if (config.collectors.locationEnabled && PlatformChecks.hasCoarseLocation(context)) {
-            LocationCollector.tryGetCoarseOneShot(context)
-        } else null
+    ): EnvironmentInfo = coroutineScope {
+        // Location can take several seconds; run it alongside the network collectors so the fix
+        // and the cell reading describe the same moment instead of being up to ~12 s apart.
+        val location = async {
+            if (config.collectors.locationEnabled && PlatformChecks.hasCoarseLocation(context)) {
+                LocationCollector.tryGetCoarseOneShot(context)
+            } else null
+        }
 
         val networkCollector = NetworkCollector.collect(
             context,
@@ -32,14 +38,11 @@ object EnvironmentCollector {
         )
         val diagnosticsCollector = DiagnosticsCollector.collect(context)
 
-
-        val environmentInfo = EnvironmentInfo(
-            location = location,
+        EnvironmentInfo(
+            location = location.await(),
             network = networkCollector,
-            device = diagnosticsCollector
+            device = diagnosticsCollector,
         )
-
-        return environmentInfo
     }
 
 }
