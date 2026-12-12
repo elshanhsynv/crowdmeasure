@@ -68,6 +68,7 @@ internal object TelephonyCollectorLogic {
         displayNetworkType: Int?,
         displayOverrideNetworkType: Int?,
         hasRegisteredNr: Boolean,
+        hasRegisteredLte: Boolean = false,
     ): NrState {
         if (dataNetworkType == TelephonyManager.NETWORK_TYPE_NR ||
             displayNetworkType == TelephonyManager.NETWORK_TYPE_NR
@@ -80,6 +81,12 @@ internal object TelephonyCollectorLogic {
         return when (dataNetworkType) {
             TelephonyManager.NETWORK_TYPE_NR -> NrState.SA
             TelephonyManager.NETWORK_TYPE_LTE -> if (hasRegisteredNr) NrState.NSA else NrState.NONE
+            // Unknown data type (no READ_PHONE_STATE): judge from the registered cells alone.
+            null -> when {
+                !hasRegisteredNr -> NrState.NONE
+                hasRegisteredLte -> NrState.NSA
+                else -> NrState.SA
+            }
             else -> NrState.NONE
         }
     }
@@ -139,9 +146,27 @@ internal object TelephonyCollectorLogic {
         }
     }
 
-    /** Whether to ask the modem for fresh cells instead of relying on the cached list. */
-    fun shouldRequestFreshCells(dualSim: Boolean, cachedAgesMs: List<Long>): Boolean =
-        dualSim || cachedAgesMs.none { it <= MAX_CELL_AGE_MS }
+    /**
+     * Whether to ask the modem for fresh cells instead of relying on the cached list. Decided on
+     * the registered cells: one fresh neighbour must not keep an hours-old serving cell.
+     */
+    fun shouldRequestFreshCells(dualSim: Boolean, registeredCachedAgesMs: List<Long>): Boolean =
+        dualSim || registeredCachedAgesMs.none { it <= MAX_CELL_AGE_MS }
+
+    /**
+     * Whether a neighbour is recent enough to report next to the serving cell. Next to a fresh
+     * serving cell, an old neighbour describes another moment (often another place) and is
+     * dropped; when the serving cell is old or missing, nothing fresher exists and all are kept.
+     */
+    fun isNeighborFreshEnough(neighborAgeMs: Long, servingAgeMs: Long?): Boolean =
+        servingAgeMs == null || servingAgeMs > MAX_CELL_AGE_MS || neighborAgeMs <= MAX_CELL_AGE_MS
+
+    /**
+     * The subscription in an active call, when exactly one is; null otherwise.
+     * [callStates] maps subscription ID to TelephonyManager.CALL_STATE_*.
+     */
+    fun subscriptionInCall(callStates: Map<Int, Int?>): Int? =
+        callStates.filterValues { it == TelephonyManager.CALL_STATE_OFFHOOK }.keys.singleOrNull()
 
     fun coarseRatName(dataNetworkType: Int?, displayNetworkType: Int?): String? =
         dataNetworkType?.let(::networkTypeName) ?: displayNetworkType?.let(::networkTypeName)
@@ -201,6 +226,7 @@ object TelephonyCollector {
         cachedDisplayInfo: TelephonyDisplayInfo? = null,
         cachedSubscriptionDisplayInfo: SubscriptionDisplayInfo? = null,
         measurementStartElapsedRealtimeMs: Long? = null,
+        preferSimInCall: Boolean = false,
     ): CellInfo {
         require(measurementStartElapsedRealtimeMs == null || measurementStartElapsedRealtimeMs >= 0)
         val tm = context.getSystemService<TelephonyManager>()
@@ -215,7 +241,19 @@ object TelephonyCollector {
         val phoneGranted = PlatformChecks.hasPhoneState(context)
 
         val simCarriers = collectSimCarriers(tm, sm, phoneGranted)
-        val selectedCarrier = simCarriers.collectedCarrier()
+        // During a call on dual SIM, the call's SIM is the one to measure, not the data SIM.
+        // Android tells which SIM is in a call only from API 31.
+        val inCallSubId = if (preferSimInCall && phoneGranted && simCarriers.size > 1 &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        ) {
+            TelephonyCollectorLogic.subscriptionInCall(
+                simCarriers.mapNotNull { it.subscriptionId }.associateWith { subId ->
+                    safe { tm.createForSubscriptionId(subId).callStateForSubscription }
+                },
+            )
+        } else null
+        val selectedCarrier = simCarriers.firstOrNull { inCallSubId != null && it.subscriptionId == inCallSubId }
+            ?: simCarriers.collectedCarrier()
         val targetTm = selectedCarrier?.subscriptionId
             ?.let { safe { tm.createForSubscriptionId(it) } }
             ?: tm
@@ -279,7 +317,7 @@ object TelephonyCollector {
         val fresh = if (
             TelephonyCollectorLogic.shouldRequestFreshCells(
                 dualSim = dualSim,
-                cachedAgesMs = cached.orEmpty().map { it.ageMs() },
+                registeredCachedAgesMs = cached.orEmpty().filter { it.isRegistered }.map { it.ageMs() },
             )
         ) requestCellInfo(targetTm) else null
         val allInfos: List<AndroidCellInfo> = fresh ?: cached ?: return base
@@ -298,16 +336,21 @@ object TelephonyCollector {
             infos = infos,
         )
 
+        // Cells surely belong to the collected SIM on single SIM, or when they came from that
+        // SIM's own modem request; a cached dual-SIM list mixes both modems.
+        val cellSubscriptionId = collectedCarrier.subscriptionId
+            ?.takeIf { collectedSimCarriers.size <= 1 || fresh != null }
+
         // Unsupported or unparseable cells must not displace a supported serving cell.
         val parsedCells = infos.mapNotNull { info ->
-            parseCell(info, measurementStartElapsedRealtimeMs)?.let { parsed ->
+            parseCell(info, measurementStartElapsedRealtimeMs, cellSubscriptionId)?.let { parsed ->
                 info to parsed
             }
         }
         val supportedInfos = parsedCells.map { it.first }
         val candidate = selectServingCell(supportedInfos, nrState)
         val parsedServing = parsedCells.firstOrNull { it.first === candidate }?.second
-        val neighbors = selectTopNeighbors(supportedInfos).mapNotNull { info ->
+        val neighbors = selectTopNeighbors(supportedInfos, servingAgeMs = candidate?.ageMs()).mapNotNull { info ->
             parsedCells.firstOrNull { it.first === info }?.second?.snapshot
         }
 
@@ -487,10 +530,10 @@ object TelephonyCollector {
         val subId = subscriptionId
         val subTm = safe { tm.createForSubscriptionId(subId) } ?: tm
         val networkOperator = safe { subTm.networkOperator }.orEmpty()
-        val mcc = networkOperator.takeIf { it.length >= 3 }?.substring(0, 3)
-            ?: safe { mccString }.takeIfNotBlank()
+        // The registered network only: falling back to the SIM's home PLMN would label
+        // out-of-service and roaming samples as the home network. The home PLMN is simOperatorId.
+        val mcc = networkOperator.takeIf { it.length >= 5 }?.substring(0, 3)
         val mnc = networkOperator.takeIf { it.length >= 5 }?.substring(3)
-            ?: safe { mncString }.takeIfNotBlank()
 
         return CarrierInfo(
             carrierName = safe { subTm.networkOperatorName }.takeIfNotBlank()
@@ -572,13 +615,20 @@ object TelephonyCollector {
             else -> null
         }
 
+    /**
+     * Up to [MAX_NEIGHBORS] unregistered cells, strongest first. Ranked by Android's 0..4 level,
+     * which is scaled per technology, because the dBm values differ (LTE RSRP reads 20-30 dB
+     * below GSM RSSI for the same coverage); dBm only breaks ties.
+     */
     private fun selectTopNeighbors(
         infos: List<AndroidCellInfo>,
+        servingAgeMs: Long?,
     ): List<AndroidCellInfo> {
         return infos
             .withIndex()
             .asSequence()
             .filter { !it.value.isRegistered }
+            .filter { TelephonyCollectorLogic.isNeighborFreshEnough(it.value.ageMs(), servingAgeMs) }
             .mapNotNull { indexed ->
                 val info = indexed.value
                 val dbm = info.neighborSignalDbm() ?: return@mapNotNull null
@@ -592,8 +642,8 @@ object TelephonyCollector {
                 )
             }
             .sortedWith(
-                compareByDescending<NeighborCandidate> { it.signalDbm }
-                    .thenByDescending { it.signalLevel }
+                compareByDescending<NeighborCandidate> { it.signalLevel }
+                    .thenByDescending { it.signalDbm }
                     .thenBy { it.ageMs }
                     .thenBy { it.originalIndex }
             )
@@ -657,11 +707,13 @@ object TelephonyCollector {
         infos: List<AndroidCellInfo>,
     ): NrState {
         val hasRegisteredNr = infos.any { it is CellInfoNr && it.isRegistered }
+        val hasRegisteredLte = infos.any { it is CellInfoLte && it.isRegistered }
         return TelephonyCollectorLogic.deriveNrState(
             dataNetworkType = dataNetworkType,
             displayNetworkType = displayInfo.networkTypeOrNull(),
             displayOverrideNetworkType = displayInfo.overrideNetworkTypeOrNull(),
             hasRegisteredNr = hasRegisteredNr,
+            hasRegisteredLte = hasRegisteredLte,
         )
     }
 
@@ -721,6 +773,7 @@ object TelephonyCollector {
     private fun parseCell(
         ci: AndroidCellInfo,
         measurementStartElapsedRealtimeMs: Long?,
+        subscriptionId: Int?,
     ): Parsed? = safe {
         val signal = ci.signalStrengthOrNull() ?: return@safe null
         val radio: CellRadio = when (ci) {
@@ -817,7 +870,7 @@ object TelephonyCollector {
                 dbm = signal.dbm.validSig(),
                 asuLevel = signal.asuLevel.takeIf { it in asuRange },
                 level = signal.level.takeIf { it in 0..4 },
-                subscriptionId = null,
+                subscriptionId = subscriptionId,
                 isRegistered = ci.isRegistered,
             ),
             rat = rat,

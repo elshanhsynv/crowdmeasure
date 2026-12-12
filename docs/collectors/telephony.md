@@ -2,7 +2,9 @@
 
 Adds cellular network details.
 
-It records carrier identity, radio access technology, 5G state, serving cell, neighboring cells, signal strength, quality, and carrier aggregation details when Android exposes them.
+It records carrier identity, radio access technology, 5G state, serving cell, neighboring cells, signal strength and quality when Android exposes them. Carrier-aggregation secondary cells and the 5G NSA NR cell are not recorded yet.
+
+On dual SIM it measures the SIM carrying mobile data. The `cellular` snapshot client used by call sampling measures the SIM in the call instead, on Android 12 and later.
 
 Field availability varies heavily by Android version, chipset, carrier, SIM state, and permissions. Use the [cell field glossary](../cell-field-glossary.md) for plain-English field definitions.
 

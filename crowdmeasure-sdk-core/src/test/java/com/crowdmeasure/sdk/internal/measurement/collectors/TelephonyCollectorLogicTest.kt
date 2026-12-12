@@ -188,4 +188,61 @@ class TelephonyCollectorLogicTest {
         assertEquals(true, TelephonyCollectorLogic.shouldRequestFreshCells(false, emptyList()))
         assertEquals(true, TelephonyCollectorLogic.shouldRequestFreshCells(true, listOf(fresh)))
     }
+    @Test
+    fun freshRequestDependsOnRegisteredCellsOnly() {
+        val stale = TelephonyCollectorLogic.MAX_CELL_AGE_MS + 1
+        // Callers pass only registered ages: a stale serving cell triggers a request.
+        assertEquals(true, TelephonyCollectorLogic.shouldRequestFreshCells(false, listOf(stale)))
+    }
+
+    @Test
+    fun staleNeighborsDroppedOnlyNextToFreshServing() {
+        val fresh = 1_000L
+        val stale = TelephonyCollectorLogic.MAX_CELL_AGE_MS + 1
+
+        assertEquals(true, TelephonyCollectorLogic.isNeighborFreshEnough(fresh, servingAgeMs = fresh))
+        assertEquals(false, TelephonyCollectorLogic.isNeighborFreshEnough(stale, servingAgeMs = fresh))
+        assertEquals(true, TelephonyCollectorLogic.isNeighborFreshEnough(stale, servingAgeMs = stale))
+        assertEquals(true, TelephonyCollectorLogic.isNeighborFreshEnough(stale, servingAgeMs = null))
+    }
+
+    @Test
+    fun subscriptionInCallNeedsExactlyOneOffhookSim() {
+        val offhook = TelephonyManager.CALL_STATE_OFFHOOK
+        val idle = TelephonyManager.CALL_STATE_IDLE
+
+        assertEquals(2, TelephonyCollectorLogic.subscriptionInCall(mapOf(1 to idle, 2 to offhook)))
+        assertNull(TelephonyCollectorLogic.subscriptionInCall(mapOf(1 to idle, 2 to idle)))
+        assertNull(TelephonyCollectorLogic.subscriptionInCall(mapOf(1 to offhook, 2 to offhook)))
+        assertNull(TelephonyCollectorLogic.subscriptionInCall(mapOf(1 to null, 2 to TelephonyManager.CALL_STATE_RINGING)))
+    }
+
+    @Test
+    fun unknownDataTypeDerivesNrStateFromRegisteredCells() {
+        fun state(nr: Boolean, lte: Boolean) = TelephonyCollectorLogic.deriveNrState(
+            dataNetworkType = null,
+            displayNetworkType = null,
+            displayOverrideNetworkType = null,
+            hasRegisteredNr = nr,
+            hasRegisteredLte = lte,
+        )
+
+        assertEquals(NrState.SA, state(nr = true, lte = false))
+        assertEquals(NrState.NSA, state(nr = true, lte = true))
+        assertEquals(NrState.NONE, state(nr = false, lte = true))
+    }
+
+    @Test
+    fun knownNonLteDataTypeIgnoresRegisteredNr() {
+        assertEquals(
+            NrState.NONE,
+            TelephonyCollectorLogic.deriveNrState(
+                dataNetworkType = TelephonyManager.NETWORK_TYPE_UMTS,
+                displayNetworkType = null,
+                displayOverrideNetworkType = null,
+                hasRegisteredNr = true,
+                hasRegisteredLte = false,
+            ),
+        )
+    }
 }

@@ -18,7 +18,7 @@ Plain-English reference for every field in the telephony measurement models.
 | `voiceNetworkType` | Technology used for voice calls |
 | `roaming` | `true` if the device is using a foreign/partner network outside the home carrier's coverage |
 | `serving` | Full snapshot of the cell tower currently handling this device's connection |
-| `neighbors` | Other visible (non-serving) towers. Useful for coverage mapping and handover analysis |
+| `neighbors` | Up to 5 other visible (non-serving) towers, strongest first by Android's 0–4 `level`. Next to a fresh serving cell, neighbours older than 60 s are left out. Useful for coverage mapping and handover analysis |
 
 ---
 
@@ -27,8 +27,8 @@ Plain-English reference for every field in the telephony measurement models.
 | Field | What it means |
 |---|---|
 | `carrierName` | Human-readable operator name (e.g. "Vodafone", "AT&T", "Azercell") |
-| `mcc` | **Mobile Country Code** — 3-digit number identifying the country (e.g. `310` = USA, `400` = Azerbaijan) |
-| `mnc` | **Mobile Network Code** — 2–3 digit number identifying the carrier within the country |
+| `mcc` | **Mobile Country Code** of the network the SIM is registered on — 3-digit number identifying the country (e.g. `310` = USA, `400` = Azerbaijan). Null when not registered; the SIM's home network is in `simOperatorId` |
+| `mnc` | **Mobile Network Code** of the registered network — 2–3 digit number identifying the carrier within the country. Null when not registered |
 | `simOperatorId` | MCC + MNC combined into one string (e.g. `"31026"` = T-Mobile USA). Used as a globally unique carrier key |
 | `simOperatorName` | Registered operator name for the SIM |
 | `countryIso` | 2-letter ISO 3166 country code from the SIM card (e.g. `"us"`, `"az"`, `"gb"`) |
@@ -61,7 +61,7 @@ Plain-English reference for every field in the telephony measurement models.
 | `dbm` | **Unified signal strength in dBm** — the single best number for comparing signal across RATs. RSRP for LTE/NR, RSCP for WCDMA, signal level for GSM |
 | `asuLevel` | **Arbitrary Strength Units** — Android's normalized 0–97 signal scale used for signal bar display |
 | `level` | Android's 0..4 quality category (0 = none/unknown) |
-| `subscriptionId` | Which subscription this cell was observed on |
+| `subscriptionId` | Which subscription this cell was observed on. Null on dual SIM when the cells came from Android's shared cache and could belong to either SIM |
 | `isRegistered` | Whether the device is actively registered/attached to this cell |
 
 ---
@@ -104,7 +104,7 @@ This is a sealed structure containing details specific to the radio technology.
 | `rssiDbm` | Received Signal Strength Indicator |
 | `cqi` | Channel Quality Indicator |
 | `timingAdvance` | LTE Timing Advance |
-| `mimoLayers` | Number of spatial streams |
+| `mimoLayers` | Number of spatial streams. Always null: Android has no public API for it |
 
 ### NR (5G)
 | Field | What it means |
@@ -116,8 +116,8 @@ This is a sealed structure containing details specific to the radio technology.
 | `bands` | List of active frequency bands |
 | `ss` | Synchronization Signal metrics (RSRP, RSRQ, SINR) |
 | `csi` | Channel State Information metrics (RSRP, RSRQ, SINR) |
-| `bandwidthKhz` | Channel bandwidth in kHz |
-| `mimoLayers` | Number of spatial streams |
+| `bandwidthKhz` | Channel bandwidth in kHz. Always null: Android reports no per-cell NR bandwidth |
+| `mimoLayers` | Number of spatial streams. Always null: Android has no public API for it |
 
 ---
 
@@ -155,15 +155,15 @@ These are measured from the always-on SS/PBCH (Synchronization Signal / Physical
 
 ---
 
-### 5G NR — Channel State Information (CSI) — API 31+
+### 5G NR — Channel State Information (CSI)
 
-CSI measurements come from reference signals sent specifically for channel estimation. They're more precise but only available on API 31 (Android 12) and later.
+CSI measurements come from reference signals sent specifically for channel estimation. They're more precise, and Android reports them from API 29 (Android 10) when the modem provides them.
 
 | Field | What it means |
 |---|---|
 | `csiRsrpDbm` | **CSI-RSRP** — signal strength estimated from channel-state reference signals. More precise than SS-RSRP for beamforming scenarios |
 | `csiRsrqDb` | **CSI-RSRQ** — channel-state signal quality |
-| `csiSinrDb` | Not available via public Android API — always null. Reserved for future use |
+| `csiSinrDb` | **CSI-SINR** — signal-to-noise for the channel-state reference signals |
 
 ---
 
