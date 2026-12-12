@@ -33,6 +33,7 @@ object NetworkCollector {
             IpCollector.collect(okHttp)
         } else IpInfo()
 
+        // Null when Wi-Fi dropped after the transport check or could not be read.
         val wifi = if (config.collectors.wifiEnabled && transport == TransportType.WIFI) {
             WifiCollector.collect(context)
         } else null

@@ -77,7 +77,7 @@ Column meanings: **Null?** is whether the value can be `null`. **Default** is th
 | `captivePortal` | bool | **yes** | |
 | `vpn` | bool | **yes** | |
 | `metered` | bool | **yes** | |
-| `wifi` | object (`WifiInfo`) | **yes** | Null when Wi-Fi isn't the collected link |
+| `wifi` | object (`WifiInfo`) | **yes** | Null when Wi-Fi isn't the collected link, Wi-Fi dropped before it was read, or reading it failed |
 | `cell` | object (`CellInfo`) | **yes** | Null when cellular isn't collected |
 | `dataUsage` | object (`DataUsageInfo`) | **yes** | |
 
@@ -105,14 +105,16 @@ All three are null when the lookup failed or timed out.
 | Key | Type | Null? | Notes |
 |---|---|---|---|
 | `bssidHash` | string | **yes** | Raw access-point BSSID (MAC address, e.g. `aa:bb:cc:dd:ee:ff`); not hashed despite the name |
-| `ssid` | string | **yes** | Network name |
-| `standard` | enum `WifiStandard` | no | `UNKNOWN`, `WIFI_4`, `WIFI_5`, `WIFI_6`, `WIFI_6E`, `WIFI_7` |
+| `ssid` | string | **yes** | Network name, without quotes. Null when Android hides it or it is empty |
+| `standard` | enum `WifiStandard` | no | `UNKNOWN`, `WIFI_4`, `WIFI_5`, `WIFI_6`, `WIFI_6E`, `WIFI_7`. OS-reported on API 30+; otherwise a lower bound proven by band and channel width, else `UNKNOWN` (802.11a/b/g is `UNKNOWN`) |
 | `frequencyMhz` | int32 | **yes** | e.g. `5180` |
-| `channelWidthMhz` | int32 | **yes** | `20`, `40`, `80`, `160`, `320` |
-| `rssiDbm` | int32 | **yes** | |
-| `linkSpeedMbps` | int32 | **yes** | |
-| `txLinkSpeedMbps` | int32 | **yes** | |
-| `rxLinkSpeedMbps` | int32 | **yes** | |
+| `channelWidthMhz` | int32 | **yes** | `20`, `40`, `80`, `160`, `320` (80+80 MHz is reported as `160`). From the last cached scan of this AP on the connected frequency; null without fine location or such a scan |
+| `rssiDbm` | int32 | **yes** | −126 to −1; null when Android reports no valid value (−127) |
+| `linkSpeedMbps` | int32 | **yes** | Null when unknown (Android's −1) |
+| `txLinkSpeedMbps` | int32 | **yes** | Last transmit rate; null when unknown |
+| `rxLinkSpeedMbps` | int32 | **yes** | Last receive rate; null when unknown |
+
+`bssidHash` and `ssid` need `ACCESS_FINE_LOCATION` and location turned on; with coarse or approximate location only, Android hides them and they are null. The Wi-Fi snapshot is read during the environment phase, before the performance probe, so RSSI and link rates describe the idle link.
 
 ### environment.network.cell
 
