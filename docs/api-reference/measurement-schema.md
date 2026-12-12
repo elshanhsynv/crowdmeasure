@@ -71,12 +71,12 @@ Column meanings: **Null?** is whether the value can be `null`. **Default** is th
 
 | Key | Type | Null? | Notes |
 |---|---|---|---|
-| `transport` | enum `TransportType` | no | `WIFI`, `CELL`, `OTHER`, `NONE`, `MIXED` |
+| `transport` | enum `TransportType` | no | `WIFI`, `CELL`, `OTHER` (Ethernet, USB, Bluetooth, satellite…), `NONE` (no network, its details unreadable, or Android blocking this app's network access, e.g. Doze). Over a VPN: the VPN's underlying transport. `MIXED` is reserved and never produced |
 | `ip` | object (`IpInfo`) | no | Fields inside may each be null |
-| `validatedInternet` | bool | **yes** | |
-| `captivePortal` | bool | **yes** | |
-| `vpn` | bool | **yes** | |
-| `metered` | bool | **yes** | |
+| `validatedInternet` | bool | **yes** | Android validated internet access on the measured network. If not validated at first, re-read once after the Wi-Fi, cell and IP reads. Over a VPN: the VPN network's flag. Null when `transport` is `NONE` |
+| `captivePortal` | bool | **yes** | Android detected a captive portal; read together with `validatedInternet` |
+| `vpn` | bool | **yes** | The measured network is a VPN; latency, throughput and public IP then describe the tunnel |
+| `metered` | bool | **yes** | False when Android reports the network unmetered or temporarily unmetered (API 30+, e.g. some 5G plans) |
 | `wifi` | object (`WifiInfo`) | **yes** | Null when Wi-Fi isn't the collected link, Wi-Fi dropped before it was read, or reading it failed |
 | `cell` | object (`CellInfo`) | **yes** | Null when cellular isn't collected |
 | `dataUsage` | object (`DataUsageInfo`) | **yes** | |
@@ -85,11 +85,11 @@ Column meanings: **Null?** is whether the value can be `null`. **Default** is th
 
 | Key | Type | Null? | Notes |
 |---|---|---|---|
-| `publicIp` | string | **yes** | Public IP address |
-| `ispName` | string | **yes** | Lookup service's ISP name |
+| `publicIp` | string | **yes** | Public IPv4 address (the VPN's exit address over a VPN) |
+| `ispName` | string | **yes** | Lookup service's ISP name, without the `AS…` prefix |
 | `asn` | int32 | **yes** | Autonomous System Number |
 
-All three are null when the lookup failed or timed out.
+All three are null when the lookup was skipped (public IP disabled, or a network the SDK may not use for requests) or failed (offline, 5 s budget exceeded, captive portal, unreadable answer). `ispName` and `asn` are also null when only the fallback service answered.
 
 ### environment.network.dataUsage
 
@@ -236,7 +236,7 @@ All fields are nullable and default to null.
 | `batterySaver` | bool | **yes** | |
 | `screenOn` | bool | no | |
 | `dozeMode` | bool | **yes** | |
-| `dataSaver` | bool | **yes** | |
+| `dataSaver` | bool | **yes** | Data Saver is on, also when this app is exempt from it |
 | `thermalState` | string | **yes** | `NONE`, `LIGHT`, `MODERATE`, `SEVERE`, `CRITICAL`, `EMERGENCY`, `SHUTDOWN`, `UNKNOWN` |
 | `cpuUsagePct` | double | **yes** | Coarse estimate |
 | `memoryUsagePct` | double | **yes** | |

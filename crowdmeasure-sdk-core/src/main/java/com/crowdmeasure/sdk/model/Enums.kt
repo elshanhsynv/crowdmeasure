@@ -4,6 +4,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+// OTHER: Ethernet, USB, Bluetooth, satellite and other non-Wi-Fi, non-cellular links.
+// NONE: no active network, the network's details could not be read, or Android blocks this app's
+// network access at that moment (e.g. Doze or Data Saver in the background).
+// MIXED: reserved; the SDK does not produce it.
 enum class TransportType { WIFI, CELL, OTHER, NONE, MIXED }
 
 @Serializable
