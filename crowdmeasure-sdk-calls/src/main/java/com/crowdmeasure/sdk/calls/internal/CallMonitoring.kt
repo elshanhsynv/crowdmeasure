@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.crowdmeasure.sdk.LocationTrackingSession
 import com.crowdmeasure.sdk.calls.*
 import com.crowdmeasure.sdk.model.TransportType
 import kotlinx.coroutines.*
@@ -24,6 +25,16 @@ import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "CrowdMeasureCalls"
+
+/** A call sample uses a tracked fix at most this old. */
+internal const val CALL_LOCATION_MAX_AGE_MS = 30_000L
+
+/** How long a call sample waits for a fix when the tracked one is too old (e.g. GPS warming up). */
+internal const val CALL_LOCATION_WAIT_MS = 5_000L
+
+/** Location update interval during a call: the sample interval, kept between 5 and 15 s. */
+internal fun trackingIntervalMs(sampleIntervalSeconds: Int): Long =
+    (sampleIntervalSeconds * 1_000L).coerceIn(5_000L, 15_000L)
 
 /** Last-resort handler so a failure in call sampling never crashes the host process. */
 internal val callsExceptionHandler = CoroutineExceptionHandler { _, error ->
@@ -229,6 +240,22 @@ internal class CallSampler(
     }
 
     private suspend fun CoroutineScope.sampleLoop() {
+        // One continuous location request for the whole call: each sample reads the newest fix
+        // instead of starting its own lookup, which was slower, used more battery and could land
+        // up to ~12 s after the sample time.
+        val tracking = try {
+            sdk.locationTracking.start(trackingIntervalMs(config.sampleIntervalSeconds))
+        } catch (_: Exception) {
+            null
+        }
+        try {
+            sampleLoop(tracking)
+        } finally {
+            tracking?.close()
+        }
+    }
+
+    private suspend fun CoroutineScope.sampleLoop(tracking: LocationTrackingSession?) {
         while (isActive) {
             val session = active.value ?: break
             if (!context.isCallSourceActive(session.callSource)) {
@@ -241,7 +268,8 @@ internal class CallSampler(
                     val cell = async { sdk.cellular.collect() }
                     val location = async {
                         try {
-                            sdk.location.collect()
+                            tracking?.current(CALL_LOCATION_MAX_AGE_MS, CALL_LOCATION_WAIT_MS)
+                                ?: if (tracking == null) sdk.location.collect() else null
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Exception) {

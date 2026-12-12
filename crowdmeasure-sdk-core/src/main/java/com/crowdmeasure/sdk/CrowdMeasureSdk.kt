@@ -25,6 +25,7 @@ class CrowdMeasureSdk private constructor(
     val queue: MeasurementQueueClient,
     val cellular: CellularSnapshotClient,
     val location: LocationSnapshotClient,
+    val locationTracking: LocationTrackingClient,
     val dataUsage: DataUsageSnapshotClient,
 ) {
     companion object {
@@ -92,6 +93,7 @@ class CrowdMeasureSdk private constructor(
                 location = {
                     withContext(Dispatchers.IO) { LocationCollector.tryGetCoarseOneShot(appContext) }
                 },
+                locationTracking = { intervalMs -> LocationCollector.startTracking(appContext, intervalMs) },
                 dataUsage = {
                     withContext(Dispatchers.IO) { DataUsageCollector.collect(scope = "calls") }
                 },
