@@ -2,6 +2,8 @@
 
 ## 0.1.0 Unreleased
 
+- The public IP lookup now runs only on Wi-Fi. On mobile data it is skipped for every operator, the target MNO included (before, it ran on the target MNO's mobile data). `ip` fields are null when skipped. No fields changed.
+
 - The performance probe now honours `performanceProbe.timeoutMs` (before, it was ignored): the HTTP probes together take at most that long, and probes that cannot start in time count as failed. The TCP-connect samples have their own 8-second limit (3 s per connect, before 5 s each). Cancelling a measurement now stops the call or connect in flight instead of letting it run for up to about 3 minutes. No fields changed.
 - `connectMs` is now the TCP connect only, ending where the TLS handshake starts; before, it included the handshake (OkHttp reports the connection as finished after TLS) and could start from the wrong attempt when OkHttp raced IPv4 and IPv6. Values are lower than before by about `tlsMs`.
 - Probes now send `Range: bytes=0-0`, so servers that support ranges send one byte (`206`) instead of the whole page. This cuts the probe's data use and keeps the connection reusable between probes, so `httpLatency*` and `jitterMs` on such servers are lower and steadier than before.
