@@ -20,7 +20,8 @@ import okhttp3.OkHttpClient
 object NetworkCollector {
 
     /**
-     * [allowNetworkRequests] false skips the public IP lookup (it would use charged mobile data).
+     * The public IP lookup runs only on Wi-Fi (see [NetworkCollectorLogic.shouldLookUpPublicIp]);
+     * [allowNetworkRequests] false also skips it.
      *
      * [network] is the network the measurement runs on (the one the HTTP client is bound to).
      * Null falls back to the current active network.
@@ -48,8 +49,12 @@ object NetworkCollector {
         // The lookup can take seconds; run it alongside the Wi-Fi and cell reads so those stay
         // next to the transport check instead of waiting for it.
         val ip = async {
-            if (allowNetworkRequests && config.collectors.publicIpEnabled &&
-                config.publicIpPolicy == PublicIpPolicy.RAW
+            if (NetworkCollectorLogic.shouldLookUpPublicIp(
+                    transport = transport,
+                    allowNetworkRequests = allowNetworkRequests,
+                    enabled = config.collectors.publicIpEnabled &&
+                            config.publicIpPolicy == PublicIpPolicy.RAW,
+                )
             ) {
                 safely { IpCollector.collect(okHttp) } ?: IpInfo()
             } else IpInfo()
@@ -142,6 +147,16 @@ internal object NetworkCollectorLogic {
         flags.cellular -> TransportType.CELL
         else -> TransportType.OTHER
     }
+
+    /**
+     * The public IP is looked up only on Wi-Fi (a VPN over Wi-Fi included). On mobile data, any
+     * other transport or no network it is skipped, whatever the operator.
+     */
+    fun shouldLookUpPublicIp(
+        transport: TransportType,
+        allowNetworkRequests: Boolean,
+        enabled: Boolean,
+    ): Boolean = enabled && allowNetworkRequests && transport == TransportType.WIFI
 
     /** A network the carrier made temporarily free (API 30+, e.g. some 5G plans) is not metered. */
     fun metered(flags: NetworkFlags): Boolean = !flags.notMetered && !flags.temporarilyNotMetered

@@ -89,7 +89,7 @@ Column meanings: **Null?** is whether the value can be `null`. **Default** is th
 | `ispName` | string | **yes** | Lookup service's ISP name, without the `AS…` prefix |
 | `asn` | int32 | **yes** | Autonomous System Number |
 
-All three are null when the lookup was skipped (public IP disabled, or a network the SDK may not use for requests) or failed (offline, 5 s budget exceeded, captive portal, unreadable answer). `ispName` and `asn` are also null when only the fallback service answered.
+All three are null when the lookup was skipped (public IP disabled, or the measurement was not on Wi-Fi: the lookup never runs on mobile data, whatever the operator) or failed (offline, 5 s budget exceeded, captive portal, unreadable answer). `ispName` and `asn` are also null when only the fallback service answered.
 
 ### environment.network.dataUsage
 

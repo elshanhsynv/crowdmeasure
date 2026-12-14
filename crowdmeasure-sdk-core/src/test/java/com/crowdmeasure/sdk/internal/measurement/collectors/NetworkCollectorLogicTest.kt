@@ -43,6 +43,19 @@ class NetworkCollectorLogicTest {
         assertFalse(NetworkCollectorLogic.metered(flags(wifi = true, notMetered = true)))
         assertFalse(NetworkCollectorLogic.metered(flags(cellular = true, temporarilyNotMetered = true)))
     }
+
+    @Test
+    fun publicIpIsLookedUpOnlyOnWifi() {
+        fun lookUp(transport: TransportType, allowed: Boolean = true, enabled: Boolean = true) =
+            NetworkCollectorLogic.shouldLookUpPublicIp(transport, allowed, enabled)
+
+        assertTrue(lookUp(TransportType.WIFI))
+        assertFalse(lookUp(TransportType.CELL))
+        assertFalse(lookUp(TransportType.OTHER))
+        assertFalse(lookUp(TransportType.NONE))
+        assertFalse(lookUp(TransportType.WIFI, allowed = false))
+        assertFalse(lookUp(TransportType.WIFI, enabled = false))
+    }
 }
 
 class IpCollectorLogicTest {
