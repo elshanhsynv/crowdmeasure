@@ -36,6 +36,9 @@ keystore.properties
 bin/
 gen/
 
+# Insights site (local only)
+/insights-site/
+
 # Firebase / Google services (only if not meant to be public)
 app/google-services.json
 
